@@ -81,12 +81,16 @@ mode, which fails if `CHANGELOG.md` has no release heading. All must pass.
      the same for `traffic/clones` and `traffic/popular/referrers`. GitHub keeps 14 days only, so
      say how much of the time since the previous release they cover.
    - **Recurring themes** in the issues opened since the previous release was published, and in
-     Discussions once they are enabled. Read the issues with
-     `gh issue list --state all --limit 1000 --search "created:>=<published>"`, where `<published>`
-     is `gh release view v<previous> --json publishedAt -q .publishedAt`. A full timestamp gives two
-     releases on one day separate windows.
-   - **Warm TTHW**, timed with the protocol for this exact version (`VERSION=<version>`), with the
-     operating system it ran on.
+     Discussions once they are enabled. List the issues, every page and no pull requests, with
+     ```bash
+     gh api --paginate 'repos/octoverse-id/octonomy-php/issues?state=all&per_page=100' \
+       --jq '.[] | select(.pull_request | not) | select(.created_at >= "<published>") | "#\(.number) \(.title)"'
+     ```
+     where `<published>` is `gh release view v<previous> --json publishedAt -q .publishedAt`, or
+     empty on the first release, which then lists every issue. A full timestamp gives two releases on
+     one day separate windows.
+   - **Warm TTHW**, timed with the protocol for this exact version (`bash tthw.sh <version>`), with
+     the operating system it ran on.
    - **Every target with a value**, met or missed, with its number. Record a cold TTHW too when one
      was timed. It has no value to meet, so it is never met or missed.
 

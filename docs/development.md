@@ -386,17 +386,19 @@ The clock starts at `composer require` in an empty directory and stops when the 
 first tag. **Warm** means the Postgres and Octonomy images the dev server pins are already pulled;
 **cold** means neither is. Nothing else differs between them: Composer's cache is left as it is.
 
-The run boots a dev server of its own, under its own name and on a port of its own (pick a free one),
-so it never reuses a running server, and its teardown never touches another project's. `VERSION` is
-the exact version measured: the release under check, such as `2.0.0` or `1.0.1`, or before the first
-release `dev-main` (2.x) or `dev-support/php7.4` (1.x). Run it as a script, with `bash tthw.sh`:
-pasted into an interactive shell, `set -e` would close the shell on a failure.
+The run boots a dev server of its own, under a name no other run shares and on a port of its own
+(pick a free one), so it never reuses a running server, and its teardown removes nothing but its own.
+Save the script as `tthw.sh` and pass the exact version measured: the release under check, such as
+`bash tthw.sh 2.0.0` or `bash tthw.sh 1.0.1`, or before the first release `dev-main` (2.x) or
+`dev-support/php7.4` (1.x). Run it as a script: pasted into an interactive shell, `set -e` would
+close the shell on a failure.
 
 ```bash
 set -euo pipefail
-VERSION=2.0.0
-export OCTONOMY_HARNESS_PREFIX=octonomy-tthw OCTONOMY_HARNESS_PORT=8090
-mkdir tthw && cd tthw     # refuses a directory that already exists
+VERSION=${1:?usage: bash tthw.sh <version>}
+export OCTONOMY_HARNESS_PREFIX="octonomy-tthw-$$" OCTONOMY_HARNESS_PORT=8090
+mkdir tthw                # refuses a directory that already exists
+cd tthw
 trap 'vendor/bin/octonomy-dev-server down >/dev/null 2>&1 || true' EXIT
 start=$(date +%s)
 composer require --no-interaction --quiet "octoverse-id/octonomy-php:$VERSION"
@@ -430,8 +432,8 @@ seven fail in `new Client(...)`. The last three fail in `$client->tags()->list()
 5. an `http_client` that is not a PSR-18 client: a `\stdClass`
 6. a string option given another type: a `user_agent` of `42`
 7. a number option given another type: a `timeout` of `'soon'`
-8. an HTTP client that cannot reach the server: a `base_url` of `http://octonomy.invalid`, a name that
-   never resolves ([RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.4))
+8. an HTTP client that fails to send: an `http_client` whose `sendRequest()` throws a PSR-18
+   `NetworkExceptionInterface`, as a client that cannot reach the server does
 9. a 2xx answer whose body is not JSON: an `http_client` that answers `200` with
    `Content-Type: text/html` and an HTML body
 10. a non-2xx answer: an `http_client` that answers with the response captured in
