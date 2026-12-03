@@ -12,6 +12,7 @@
 #
 # Usage:
 #   scripts/octonomy-harness.sh up      # boot, verify, seed, write the env file
+#                                       # (exit 3: the server answered off-contract)
 #   scripts/octonomy-harness.sh down    # tear down containers, network, env file
 #   scripts/octonomy-harness.sh logs    # dump container logs
 #   scripts/octonomy-harness.sh env     # print the env file path
@@ -33,6 +34,8 @@
 #     never removes a Go harness running on the same machine
 #   * seed_corpus, which writes the rows the suites and fixture capture read
 #   * status, which scripts/octonomy-dev-server runs to decide whether it may boot
+#   * exit 3 from `up` when the server answered but not as a conforming one would
+#     (contract_fail), which scripts/contract-drift.sh reports as drift
 
 set -eu
 
@@ -156,15 +159,58 @@ DATABASE_URL="postgres://${PG_USER}:${PG_PASSWORD}@${DB}:5432/${PG_DB}"
 
 # --- Output helpers ------------------------------------------------------------
 
-log() { printf 'harness: %s\n' "$*" >&2; }
+# Through scrub (below), like every failure: a log line can quote a response.
+log() { printf 'harness: %s\n' "$*" | scrub >&2; }
 
 fail() {
+    fail_with 1 "$*"
+}
+
+# The server answered, but not as a conforming one would: a status, a body or a
+# count that contradicts the contract. $1 is the HTTP status received. `up` then
+# exits 3 instead of 1, so a caller booting a release nobody has vetted yet
+# (scripts/contract-drift.sh) can tell the contract moving from the environment
+# failing. Every other caller treats any non-zero exit alike. A status of 000 is
+# curl's "no answer arrived", and a 5xx the server failing to answer (its
+# database gone, a crash): both are the environment, so they stay a 1.
+contract_fail() {
+    case "$1" in
+        000 | 5??)
+            shift
+            fail_with 1 "$*"
+            ;;
+    esac
+    shift
+    fail_with 3 "$*"
+}
+
+fail_with() {
+    _fw_status="$1"
+    shift
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
-        printf '::error::harness: %s\n' "$*" >&2
+        printf '::error::harness: %s\n' "$*" | scrub >&2
     else
-        printf 'harness: ERROR: %s\n' "$*" >&2
+        printf 'harness: ERROR: %s\n' "$*" | scrub >&2
     fi
-    exit 1
+    exit "$_fw_status"
+}
+
+# Every token this harness has minted, removed from what passes through: a
+# quoted response or a container log could otherwise carry one into a CI log
+# before the env file that names them exists. mint_token has checked that each
+# is A-Z a-z 0-9 _ - only, so each is a literal sed pattern.
+scrub() {
+    _scrub_script=
+    for _scrub_token in "${SERVICE_TOKEN:-}" "${NAMESPACE_A_TOKEN:-}" "${NAMESPACE_B_TOKEN:-}"; do
+        if [ -n "$_scrub_token" ]; then
+            _scrub_script="${_scrub_script}s/${_scrub_token}/[redacted]/g;"
+        fi
+    done
+    if [ -n "$_scrub_script" ]; then
+        sed "$_scrub_script"
+    else
+        cat
+    fi
 }
 
 # --- Docker plumbing -----------------------------------------------------------
@@ -301,6 +347,9 @@ oneshot() {
 mint_token() {
     _mint_name="$1"
     shift
+    # Its stderr is held, not passed through: until its token is parsed nothing
+    # can redact it, and a release that moved the token there would print it.
+    _mint_err="$(mktemp)"
     _mint_output="$(
         oneshot python manage.py create_service_token \
             --name "$_mint_name" \
@@ -308,11 +357,18 @@ mint_token() {
             --scope tags:read \
             --scope tags:write \
             --scope audit:read \
-            "$@"
-    )" || fail "could not mint the service token ${_mint_name}"
+            "$@" 2>"$_mint_err"
+    )" || {
+        _mint_lines="$(wc -l <"$_mint_err" | tr -d ' ')"
+        rm -f "$_mint_err"
+        fail "could not mint the service token ${_mint_name} (its error output, ${_mint_lines} lines, is not shown since it may hold the credential; run create_service_token in the image by hand to see it)"
+    }
+    rm -f "$_mint_err"
     _mint_token="$(printf '%s\n' "$_mint_output" | sed -n 's/^Token: //p')"
+    # The output is not quoted: a release that renamed the Token: line may still
+    # print the credential on another, which nothing could then redact.
     [ -n "$_mint_token" ] ||
-        fail "could not parse a token out of create_service_token output for ${_mint_name}: ${_mint_output}"
+        fail "could not find a 'Token: ' line in create_service_token's output for ${_mint_name} ($(printf '%s\n' "$_mint_output" | wc -l | tr -d ' ') lines, not shown since they may hold the credential)"
     # The token is written unquoted into the sourced env file, like every other
     # value, so it gets the same check: octo_<hex>_<token_urlsafe> today.
     case "$_mint_token" in
@@ -325,7 +381,7 @@ dump_logs() {
     for name in "$DB" "$APP"; do
         if docker ps -a --filter "name=^${name}$" --format '{{.Names}}' | grep -q .; then
             printf '\n===== docker logs %s =====\n' "$name" >&2
-            docker logs --tail "${OCTONOMY_HARNESS_LOG_TAIL:-100}" "$name" >&2 2>&1 || true
+            { docker logs --tail "${OCTONOMY_HARNESS_LOG_TAIL:-100}" "$name" 2>&1 || true; } | scrub >&2
         fi
     done
 }
@@ -372,20 +428,33 @@ wait_for_postgres() {
 wait_for_ready() {
     log "waiting for /health/ready (bound: ${READY_TIMEOUT}s)"
     deadline=$(($(date +%s) + READY_TIMEOUT))
+    _ready_code=000
     while :; do
         container_running "$APP" || fail "the Octonomy container exited during startup"
         # Same clamp as above, and for the same reason: `curl --max-time 0`
         # also means no limit at all.
         left="$(budget_until "$deadline")"
         [ "$left" -gt 0 ] || break
-        if curl -fsS --max-time "$(min_int "$PROBE_TIMEOUT" "$left")" \
-            "${BASE_URL}/health/ready" >/dev/null 2>&1; then
-            log "Octonomy reports ready"
-            return 0
-        fi
+        _ready_code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time "$(min_int "$PROBE_TIMEOUT" "$left")" \
+            "${BASE_URL}/health/ready" 2>/dev/null)" || _ready_code=000
+        # Any 2xx is ready: a release that answers 204 instead of 200 is still
+        # up, and the capture then reports the status it changed to.
+        case "$_ready_code" in
+            2??)
+                log "Octonomy reports ready (HTTP ${_ready_code})"
+                return 0
+                ;;
+        esac
         sleep_within "$deadline" "$READY_INTERVAL"
     done
-    fail "/health/ready did not return 200 within ${READY_TIMEOUT}s"
+    # A 3xx or 4xx at the end is a running server answering the probe with
+    # something else: the endpoint moved, redirects, or refuses the request.
+    # 503 is its readiness report (the database is not there yet), and 000 or
+    # another 5xx is a server that is not up, both the environment's.
+    case "$_ready_code" in
+        3?? | 4??) contract_fail "$_ready_code" "/health/ready answered HTTP ${_ready_code}, not 200, at the end of ${READY_TIMEOUT}s: the readiness probe has moved or refuses the request" ;;
+    esac
+    fail "/health/ready did not return a 2xx within ${READY_TIMEOUT}s (last answer: HTTP ${_ready_code})"
 }
 
 # --- The assertion that makes the harness worth having -------------------------
@@ -436,10 +505,15 @@ assert_namespaced_write() {
         fi
         case "$payload" in
             *namespaced_writes_disabled*)
+                # The harness sets it; whether the release still honours it is
+                # the question only when it is there.
+                if [ "$(docker exec "$APP" printenv OCTONOMY_NAMESPACE_WRITE_ENABLED 2>/dev/null)" = "true" ]; then
+                    contract_fail "$code" "the release refuses namespaced writes although OCTONOMY_NAMESPACE_WRITE_ENABLED=true reached the container"
+                fi
                 fail "namespaced writes are disabled -- OCTONOMY_NAMESPACE_WRITE_ENABLED did not reach the container"
                 ;;
             *)
-                fail "the namespaced write probe failed with HTTP ${code}"
+                contract_fail "$code" "the namespaced write probe failed with HTTP ${code}"
                 ;;
         esac
     fi
@@ -451,11 +525,11 @@ assert_namespaced_write() {
     # namespaced name.
     case "$payload" in
         *"\"namespace_type\":\"${NAMESPACE_TYPE}\""*) ;;
-        *) fail "the write returned 201 but did not persist namespace_type=${NAMESPACE_TYPE}: ${payload}" ;;
+        *) contract_fail "$code" "the write returned 201 but did not persist namespace_type=${NAMESPACE_TYPE}: ${payload}" ;;
     esac
     case "$payload" in
         *"\"namespace_id\":\"${NAMESPACE_ID}\""*) ;;
-        *) fail "the write returned 201 but did not persist namespace_id=${NAMESPACE_ID}: ${payload}" ;;
+        *) contract_fail "$code" "the write returned 201 but did not persist namespace_id=${NAMESPACE_ID}: ${payload}" ;;
     esac
 
     log "namespaced write confirmed (201, namespace persisted)"
@@ -513,7 +587,7 @@ assert_exact_grant() {
             -H "Content-Type: application/json" \
             -d "{\"application_id\":\"${APPLICATION_ID}\",\"name\":\"Harness Probe ${4}\",\"slug\":\"harness-probe-${4}\"}"
     )" || _eg_code=000
-    [ "$_eg_code" = "201" ] || fail "the ${2} grant could not write in its own namespace (HTTP ${_eg_code}, want 201)"
+    [ "$_eg_code" = "201" ] || contract_fail "$_eg_code" "the ${2} grant could not write in its own namespace (HTTP ${_eg_code}, want 201)"
 
     # Refused, not merely filtered: an exact grant that does not match the
     # request's partition never reaches a queryset (BearerTokenPermission,
@@ -521,7 +595,7 @@ assert_exact_grant() {
     _eg_code="$(
         probe_status GET "${BASE_URL}/api/v2/tags?application_id=${APPLICATION_ID}" "$1" "$3"
     )" || _eg_code=000
-    [ "$_eg_code" = "403" ] || fail "the ${2} grant was not refused in ${3} (HTTP ${_eg_code}, want 403): these tokens are not namespace-isolated, so an isolation suite would be asserting nothing"
+    [ "$_eg_code" = "403" ] || contract_fail "$_eg_code" "the ${2} grant was not refused in ${3} (HTTP ${_eg_code}, want 403): these tokens are not namespace-isolated, so an isolation suite would be asserting nothing"
 }
 
 # --- The seeded corpus ---------------------------------------------------------
@@ -618,10 +692,14 @@ seed_write() {
     _sw_code="${_sw_response%% *}"
     _sw_payload="${_sw_response#* }"
     [ "$_sw_code" = "201" ] ||
-        fail "seeding POST /api/v2/${1} (${_sw_where}) returned HTTP ${_sw_code}, want 201: ${_sw_payload} -- sent: ${3}"
+        contract_fail "$_sw_code" "seeding POST /api/v2/${1} (${_sw_where}) returned HTTP ${_sw_code}, want 201: ${_sw_payload} -- sent: ${3}"
+    # The id is read from the compact form the server has always written,
+    # {"data":{"id":"<uuid>",...}}, without a JSON parser (the harness needs
+    # only docker and curl). A body in any other form is still the server's
+    # answer moving, so it stops with exit 3 and says which form it expected.
     _sw_id="$(printf '%s\n' "$_sw_payload" | sed -n 's/^{"data":{"id":"\([0-9a-f-]\{36\}\)".*/\1/p')"
     [ -n "$_sw_id" ] ||
-        fail "seeding POST /api/v2/${1} (${_sw_where}) returned 201 without a {\"data\":{\"id\":...}} body: ${_sw_payload}"
+        contract_fail "$_sw_code" "seeding POST /api/v2/${1} (${_sw_where}) returned 201 with a body not in the form {\"data\":{\"id\":\"<uuid>\",...}} that the server has written until now (no envelope, another id, or another layout): ${_sw_payload}"
     printf '%s\n' "$_sw_id"
 }
 
@@ -736,22 +814,22 @@ assert_partition() {
     _ap_response="$(api_request GET "/api/${1}/${3}" "$2" "")"
     _ap_code="${_ap_response%% *}"
     _ap_payload="${_ap_response#* }"
-    [ "$_ap_code" = "200" ] || fail "reading back ${_ap_where} returned HTTP ${_ap_code}: ${_ap_payload}"
+    [ "$_ap_code" = "200" ] || contract_fail "$_ap_code" "reading back ${_ap_where} returned HTTP ${_ap_code}: ${_ap_payload}"
 
     _ap_total="$(printf '%s\n' "$_ap_payload" | sed -n 's/.*"pagination":{[^}]*"count":\([0-9][0-9]*\).*/\1/p')"
     [ "$_ap_total" = "$4" ] ||
-        fail "${_ap_where} reports ${_ap_total:-no} total rows, want ${4}: ${_ap_payload}"
+        contract_fail "$_ap_code" "${_ap_where} reports ${_ap_total:-no} total rows, want ${4}: ${_ap_payload}"
     _ap_rows="$(count_matches "$_ap_payload" "$_ap_row")"
     [ "$_ap_rows" = "$4" ] ||
-        fail "${_ap_where} returned ${_ap_rows} rows on the page, want ${4}: ${_ap_payload}"
+        contract_fail "$_ap_code" "${_ap_where} returned ${_ap_rows} rows on the page, want ${4}: ${_ap_payload}"
     if [ "$1" = "v1" ]; then
         _ap_marked="$(count_matches "$_ap_payload" '"namespace_(type|id)"')"
         [ "$_ap_marked" = "0" ] ||
-            fail "${_ap_where} emitted namespace fields, which /api/v1 must never do: ${_ap_payload}"
+            contract_fail "$_ap_code" "${_ap_where} emitted namespace fields, which /api/v1 must never do: ${_ap_payload}"
     else
         _ap_marked="$(count_matches "$_ap_payload" "$_ap_marker")"
         [ "$_ap_marked" = "$4" ] ||
-            fail "${_ap_where}: ${_ap_marked} of ${4} rows are in the ${2:-global} partition, so it is not what was seeded: ${_ap_payload}"
+            contract_fail "$_ap_code" "${_ap_where}: ${_ap_marked} of ${4} rows are in the ${2:-global} partition, so it is not what was seeded: ${_ap_payload}"
     fi
 }
 
