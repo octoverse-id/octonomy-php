@@ -389,7 +389,9 @@ first tag. **Warm** means the Postgres and Octonomy images the dev server pins a
 The run boots a dev server of its own, under a random name no other run shares, so it never reuses a
 running server and its teardown removes nothing but its own. It listens on `OCTONOMY_HARNESS_PORT`,
 8090 unless you set another free port, and clears every other `OCTONOMY_HARNESS_*` variable it
-inherits, so it boots the pinned images and keeps its env file under its own `vendor/`.
+inherits, so it boots the pinned images and keeps its env file under its own `vendor/`. It pins
+Composer's manifest, `vendor/` and `vendor/bin` to its own directory, which no inherited variable
+or global Composer config can then move.
 Save the script as `tthw.sh` and pass the exact version measured: the release under check, such as
 `bash tthw.sh 2.0.0` or `bash tthw.sh 1.0.1`, or before the first release `dev-main` (2.x) or
 `dev-support/php7.4` (1.x). Run it as a script: pasted into an interactive shell, `set -e` would
@@ -400,14 +402,24 @@ set -euo pipefail
 VERSION=${1:?usage: bash tthw.sh <version>}
 port=${OCTONOMY_HARNESS_PORT:-8090}
 for name in $(compgen -v OCTONOMY_HARNESS_); do unset "$name"; done
-export OCTONOMY_HARNESS_PORT=$port
-export OCTONOMY_HARNESS_PREFIX="octonomy-tthw-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+suffix=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+[ ${#suffix} -eq 12 ] || { echo "could not read a random suffix" >&2; exit 1; }
+export OCTONOMY_HARNESS_PORT=$port OCTONOMY_HARNESS_PREFIX="octonomy-tthw-$suffix"
+export COMPOSER=composer.json COMPOSER_VENDOR_DIR=vendor COMPOSER_BIN_DIR=vendor/bin
 mkdir tthw                # refuses a directory that already exists
 cd ./tthw                 # ./ so that CDPATH cannot pick another tthw
 start=$(date +%s)
 composer require --no-interaction --quiet "octoverse-id/octonomy-php:$VERSION"
-trap 'vendor/bin/octonomy-dev-server down >/dev/null 2>&1 ||
-  echo "teardown failed: remove the containers named $OCTONOMY_HARNESS_PREFIX-*" >&2' EXIT
+teardown() {
+  vendor/bin/octonomy-dev-server down >/dev/null 2>&1 || true
+  # down ignores Docker's errors, so look for what it should have removed
+  if left=$(docker ps -aq --filter "name=$OCTONOMY_HARNESS_PREFIX") && [ -z "$left" ] &&
+    left=$(docker network ls -q --filter "name=$OCTONOMY_HARNESS_PREFIX") && [ -z "$left" ]; then
+    return
+  fi
+  echo "teardown failed: remove the containers and network named $OCTONOMY_HARNESS_PREFIX-*" >&2
+}
+trap teardown EXIT
 vendor/bin/octonomy-dev-server run examples/quickstart.php | {
   IFS= read -r first
   echo $(( $(date +%s) - start )) > elapsed
@@ -421,8 +433,8 @@ echo "TTHW $(cat elapsed)s for octoverse-id/octonomy-php:$VERSION"
 ```
 
 A run that fails anywhere, or whose quickstart does not start with a new tag, prints no TTHW. The
-teardown runs on exit, after the TTHW line, so a teardown that fails leaves the sample valid and says
-what to remove. Record each sample with the version, the operating system it
+teardown runs on exit, after the TTHW line, so a teardown that fails leaves the sample valid. It
+checks Docker for anything left under the run's name, and says what to remove if it finds any. Record each sample with the version, the operating system it
 ran on (macOS, Linux or WSL), and whether it was warm or cold.
 
 ### The ten failures

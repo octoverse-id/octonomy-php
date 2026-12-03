@@ -75,13 +75,14 @@ mode, which fails if `CHANGELOG.md` has no release heading. All must pass.
    package as a whole and the issues are the repository's. The first release has none: its check
    records the totals as the baseline, and the issues opened since the repository was created.
    - **Packagist installs:** `downloads.total` from
-     `curl -fsS https://packagist.org/packages/octoverse-id/octonomy-php.json | jq .package.downloads.total`,
-     and its difference from the previous DX check's total.
+     `curl -fsS https://packagist.org/packages/octoverse-id/octonomy-php.json | jq -n -e 'input | .package.downloads.total | numbers'`,
+     and its difference from the previous DX check's total. When that prints no number and exits
+     non-zero, record the installs as unavailable, never as 0.
    - **GitHub traffic and referrers:** `gh api repos/octoverse-id/octonomy-php/traffic/views`, then
      the same for `traffic/clones` and `traffic/popular/referrers`. GitHub keeps 14 days only, so
      say how much of the time since the previous release they cover.
-   - **Recurring themes** in the issues opened since the previous release was published, and in
-     Discussions once they are enabled. List the issues, every page and no pull requests, with
+   - **Recurring themes** in the issues and Discussions opened since the previous release was
+     published. List the issues, every page and no pull requests, with
      ```bash
      gh api --paginate 'repos/octoverse-id/octonomy-php/issues?state=all&per_page=100' \
        --jq '.[] | select(.pull_request | not)
@@ -90,7 +91,15 @@ mode, which fails if `CHANGELOG.md` has no release heading. All must pass.
      where `<to>` is this release's `publishedAt` and `<from>` the previous release's, each read with
      `gh release view v<version> --json publishedAt -q .publishedAt`. On the first release `<from>`
      is empty, which takes every issue before it. Full timestamps keep the windows apart, even for two
-     releases on one day.
+     releases on one day. List the Discussions in the same window, which is empty while they are
+     disabled, with
+     ```bash
+     gh api graphql --paginate -f query='query($endCursor: String) { repository(owner: "octoverse-id",
+       name: "octonomy-php") { discussions(first: 100, after: $endCursor) { nodes { number title
+       createdAt } pageInfo { hasNextPage endCursor } } } }' \
+       --jq '.data.repository.discussions.nodes[]
+             | select(.createdAt >= "<from>" and .createdAt < "<to>") | "#\(.number) \(.title)"'
+     ```
    - **Warm TTHW**, timed with the protocol for this exact version (`bash tthw.sh <version>`), with
      the operating system it ran on.
    - **Every target with a value**, met or missed, with its number. Measure it on this release's
