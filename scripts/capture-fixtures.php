@@ -140,6 +140,7 @@ final class FixtureCapture
             'OCTONOMY_TEST_BASE_URL',
             'OCTONOMY_TEST_TOKEN',
             'OCTONOMY_TEST_NAMESPACE_A_TOKEN',
+            'OCTONOMY_TEST_NAMESPACE_B_TOKEN',
             'OCTONOMY_TEST_SERVER_IMAGE',
             ...array_keys(self::IDENTITY),
         ];
@@ -711,7 +712,7 @@ final class FixtureCapture
         // put it in a body; refuse rather than commit a credential. That is the
         // server's answer moving, and the message names only the variable.
         foreach ($encoded as $file => $contents) {
-            foreach (['OCTONOMY_TEST_TOKEN', 'OCTONOMY_TEST_NAMESPACE_A_TOKEN'] as $secret) {
+            foreach (['OCTONOMY_TEST_TOKEN', 'OCTONOMY_TEST_NAMESPACE_A_TOKEN', 'OCTONOMY_TEST_NAMESPACE_B_TOKEN'] as $secret) {
                 if (str_contains($contents, $this->env[$secret])) {
                     throw new ContractMoved("{$file} contains the value of {$secret}; nothing was written");
                 }
@@ -841,7 +842,12 @@ final class FixtureCapture
             throw new ContractMoved("timestamp {$timestamp} is not UTC");
         }
 
-        return (new \DateTimeImmutable($timestamp))->format('Y-m-d\TH:i:s.u');
+        // A UTC suffix on a date that does not exist (month 31) is still the server's answer.
+        try {
+            return (new \DateTimeImmutable($timestamp))->format('Y-m-d\TH:i:s.u');
+        } catch (\Exception $e) {
+            throw new ContractMoved("timestamp {$timestamp} is not a date ({$e->getMessage()})");
+        }
     }
 
     /**
