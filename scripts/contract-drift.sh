@@ -168,8 +168,9 @@ replay() {
 }
 
 # finding <log> <file>: the error lines of a harness or capture log that stopped on the contract.
+# Read as text (-a) whatever a quoted body holds, or grep would print "binary file matches" alone.
 finding() {
-    grep -E '^(harness: ERROR|capture-fixtures): ' "$1" >"$2" || tail -n 20 "$1" >"$2"
+    grep -aE '^(harness: ERROR|capture-fixtures): ' "$1" >"$2" || tail -n 20 "$1" >"$2"
 }
 
 # --- Which release -------------------------------------------------------------

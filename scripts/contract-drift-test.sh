@@ -302,6 +302,8 @@ check "with what changes between runs replaced, so the same failure reads the sa
 refute "and no token left in it" "octo_ab12" compare
 printf 'capture-fixtures: GET /api/v2/tags answered 500: {"name":"\304\205 x"}\n' >"$U/capture-error.txt"
 check "its UTF-8 is quoted whole" 1 '{"name":"ą x"}' compare
+printf 'capture-fixtures: GET /api/v2/tags answered 500: \000\033[31m body\n' >"$U/capture-error.txt"
+check "and control characters, a NUL among them, become U+FFFD" 1 "$(printf 'answered 500: \357\277\275\357\277\275[31m body')" compare
 printf 'capture-fixtures: GET /api/v2/tags answered 500: ```\n@someone \377 ````\n' >"$U/capture-error.txt"
 check "a quoted body cannot close the block it is quoted in" 1 "$(printf '  `````text\n  capture-fixtures: GET /api/v2/tags answered 500: ```\n  @someone \357\277\275 ````\n  `````')" compare
 

@@ -842,12 +842,20 @@ final class FixtureCapture
             throw new ContractMoved("timestamp {$timestamp} is not UTC");
         }
 
-        // A UTC suffix on a date that does not exist (month 31) is still the server's answer.
+        // A UTC suffix on a date that does not exist is still the server's answer. Month 31 throws,
+        // but February 31 only warns and rolls into March, which would compare clean, so a warning
+        // is refused too.
         try {
-            return (new \DateTimeImmutable($timestamp))->format('Y-m-d\TH:i:s.u');
+            $instant = new \DateTimeImmutable($timestamp);
         } catch (\Exception $e) {
             throw new ContractMoved("timestamp {$timestamp} is not a date ({$e->getMessage()})");
         }
+        $errors = \DateTimeImmutable::getLastErrors();
+        if ($errors !== false && ($errors['warning_count'] > 0 || $errors['error_count'] > 0)) {
+            throw new ContractMoved("timestamp {$timestamp} is not a date (" . implode('; ', [...$errors['warnings'], ...$errors['errors']]) . ')');
+        }
+
+        return $instant->format('Y-m-d\TH:i:s.u');
     }
 
     /**

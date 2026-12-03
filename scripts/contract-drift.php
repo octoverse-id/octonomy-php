@@ -722,6 +722,8 @@ final class ContractDrift
         // A capture error can quote a raw body, and a report is text: bytes that are not UTF-8
         // become U+FFFD, so the patterns here, the report's caps and GitHub all read it whole.
         $text = (string) json_decode(json_encode($text, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
+        // Control characters too (a NUL in a binary body), which GitHub refuses in an issue body.
+        $text = (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', "\u{FFFD}", $text);
 
         return (string) preg_replace(
             [
