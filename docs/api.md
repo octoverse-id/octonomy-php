@@ -135,8 +135,13 @@ need `audit:read`; every other read method needs `tags:read`, and mutating metho
 | `health()->live()` | GET | `/health/live`, at `base_url`, outside `/api/{version}` |
 | `health()->ready()` | GET | `/health/ready`, at `base_url`, outside `/api/{version}` |
 
-Every id and resource type in a path is percent-encoded as one segment, so `a/b` is sent as `a%2Fb`. A
-type or id that is exactly `.` or `..`, which the server accepts, is sent as `%2E` or `%2E%2E`: left as
+Every id and resource type in a path is percent-encoded as one segment, so `a/b` is sent as `a%2Fb`.
+The server cannot route that segment, though. It decodes `%2F` back to `/` before matching a route,
+and no route accepts a `/` inside an id. The one id a caller chooses that can hold a `/` is a resource
+id: an assignment carries it in the body, and the server accepts it there. After that, the resource's
+`listTags()` and `listAuditLogs()` answer 404 and throw `NotFoundException` (seen on server 3.2.1).
+So does `replaceTags()`, which sends to the same route as `listTags()`. Only the tag's
+`listResources()` shows the resource. A type or id that is exactly `.` or `..`, which the server accepts, is sent as `%2E` or `%2E%2E`: left as
 it is, libcurl would remove it as a dot segment and send the request to another endpoint. libcurl
 8.13.0 and later removes the encoded form as well, so the client the SDK builds sets
 `CURLOPT_PATH_AS_IS` on each cURL handle and sends the path as written (#64). Your own `http_client`

@@ -3,8 +3,11 @@
 [![CI](https://github.com/octoverse-id/octonomy-php/actions/workflows/ci.yml/badge.svg)](https://github.com/octoverse-id/octonomy-php/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-The official PHP client for [Octonomy](https://github.com/octoverse-id/octonomy) — a multi-tenant,
-multi-application tag management and taxonomy service. A hand-written, Guzzle-based client for the
+Your application tags its own records: products, articles, anything. Those tags have to be shared
+across your applications where you want them shared, and kept apart per merchant where you don't.
+They need aliases and a hierarchy, and every change needs an audit log.
+[Octonomy](https://github.com/octoverse-id/octonomy) keeps them that way in one service, so no
+application has to grow a taxonomy of its own. This is its official PHP client, hand-written over the
 Octonomy REST API: **`/api/v2`** by default, with merchant and sub-tenant namespaces, or `/api/v1` on
 request.
 

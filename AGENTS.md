@@ -111,8 +111,9 @@ stays a faithful, ergonomic client.
 
 ## PHP Conventions
 
-- Target PHP **8.2+**. `declare(strict_types=1)` in every file. PSR-4 autoloading, PSR-12 / `@PER-CS`
-  style (enforced by php-cs-fixer).
+- Target PHP **8.2+** on `main`. The 1.x line on `support/php7.4` targets PHP 7.4+, and its own
+  `AGENTS.md` section says what that changes. `declare(strict_types=1)` in every file. PSR-4
+  autoloading, PSR-12 / `@PER-CS` style (enforced by php-cs-fixer).
 - `main` must also downgrade to PHP 7.4 (CI's `php74` job, `make php74`; see
   `docs/development.md#the-php-74-line`). No enums: use string class constants (#5). Never rely on a
   union type or `readonly` for behavior a test asserts, since the downgrade deletes both; make the
@@ -166,8 +167,10 @@ stays a faithful, ergonomic client.
   `scripts/contract-drift-test.sh` that asserts the report text, not only the exit status.
 - Cover success paths, the `{data, pagination}` list envelope, and error→exception mapping
   (404 → `NotFoundException`, 409 → `ConflictException`, 400 → `ValidationException`).
-- Use PHPUnit attributes, not doc-comment annotations. `#[DataProvider]` is the only one the 7.4
-  downgrade converts; any other fails it until `tools/rector`'s rule learns to convert it.
+- Use PHPUnit attributes, not doc-comment annotations, on `main`. `#[DataProvider]` is the only one
+  the 7.4 downgrade converts; any other fails it until `tools/rector`'s rule learns to convert it.
+  `support/php7.4` names its providers in `@dataProvider` instead, because PHP 7.4 reads an attribute
+  as a comment.
 - Integration tests live in `tests/Integration/`, extend `IntegrationTestCase`, and run against
   `scripts/octonomy-harness.sh` (`make harness-up`, then `make test-integration`). They must skip when
   `OCTONOMY_TEST_BASE_URL` is empty and must only read, so the suite reruns against one harness.
@@ -187,6 +190,9 @@ stays a faithful, ergonomic client.
 - Refresh both vendored specs (`docs/openapi.yaml`, `docs/openapi-v2.yaml`) from one Octonomy server
   release tag when targeting a new contract, following `docs/development.md#keeping-the-contract-current`,
   and record the tag in `docs/versioning.md`.
+- `TODOS.md` holds the work deliberately deferred, each item with the reason it was deferred and what
+  would reopen it. Read it before proposing one of those features. Move an item out only when its
+  reason no longer holds, and say which condition changed.
 
 ## Development Pipeline
 

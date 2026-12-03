@@ -12,8 +12,11 @@ composer install
 make test
 ```
 
-Requires PHP 8.2+. Guzzle is the only runtime dependency that ships code, beside the PSR HTTP interface
-packages it implements; everything else is `require-dev`.
+Developing `main` requires PHP 8.2+. A fix that `support/php7.4`, the 1.x line for PHP 7.4, needs
+too lands here first and is then ported to it
+([Changing the 1.x line](docs/development.md#changing-the-1x-line)). Guzzle is the only runtime
+dependency that ships code, beside the PSR HTTP interface packages it implements; everything else is
+`require-dev`.
 
 ## Quality gates
 
