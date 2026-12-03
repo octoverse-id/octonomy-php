@@ -421,10 +421,12 @@ the comparison to name both. Comparing the release with itself keeps the canary'
 real drift, however much of that there is. A gate that quietly stopped reading half its input would
 otherwise stay green every week, indistinguishable from one that works.
 
-**Harness tokens stay out.** Every log the gate prints, keeps or reports from is redacted in place
-first, and in GitHub Actions it is replayed with workflow commands stopped, so a response body cannot
-pose as `::add-mask::` or `::error::`. A corpus whose `manifest.json` does not match its files cannot
-be compared, rather than reading as a server change.
+**Harness tokens stay out.** What the harness, the capture and the release image print goes to the
+work dir's `raw/`, which nothing prints, keeps or reads and which is removed at exit. Only a copy with
+every harness token redacted, written whole or not at all, is printed, kept as an artifact or quoted
+in a finding, and in GitHub Actions it is replayed with workflow commands stopped, so a response body
+cannot pose as `::add-mask::` or `::error::`. A corpus whose `manifest.json` does not match its files
+cannot be compared, rather than reading as a server change.
 
 **In CI** (`contract-drift.yml`) it runs every Monday and on demand. Its outcomes stay apart:
 
@@ -448,6 +450,7 @@ reviewed PR that re-vendors both specs ([above](#keeping-the-contract-current)),
 pin, re-captures with `make fixtures`, and names the tag in [versioning.md](versioning.md), with any
 change the SDK has to follow in that PR or ahead of it.
 
-`make contract-drift` runs the same script locally and prints the report. It needs Docker (with
+`make contract-drift` runs the same script locally and prints the report. `run` takes a work dir that
+is new or empty, outside the repository, and makes it itself. It needs Docker (with
 buildx), curl, PHP and an authenticated `gh`, and leaves a harness you have running alone; set
 `OCTONOMY_HARNESS_PORT` if port 8000 is taken.

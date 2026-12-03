@@ -300,6 +300,8 @@ check "a capture that stopped on the server's answer is a finding, with its mess
 check "with what changes between runs replaced, so the same failure reads the same" 1 \
     'GET /api/v2/tags/<uuid> returned HTTP 500, want 200: {"request_id":"req_<id>","at":"<timestamp>","url":"<harness>/x","token":"[redacted]"}' compare
 refute "and no token left in it" "octo_ab12" compare
+printf 'capture-fixtures: GET /api/v2/tags answered 500: ```\n@someone \377 ````\n' >"$U/capture-error.txt"
+check "a quoted body cannot close the block it is quoted in" 1 "$(printf '  `````text\n  capture-fixtures: GET /api/v2/tags answered 500: ```\n  @someone \357\277\275 ````\n  `````')" compare
 
 fresh
 edit "$U/fixtures/v2/tags/get.json" 'for ($i = 0; $i < 30; $i++) { $d->response->body->data->{"f{$i}"} = $i; }'
@@ -373,12 +375,13 @@ check "fixtures captured from another release than the specs are refused" 2 "but
     php "$ENGINE" baseline "$WORK/tree" "$WORK/laid"
 
 echo "--- synthetic changes ---"
-printf 'openapi: 3.0.3\ninfo:\n  version: 3.2.1\npaths:\n  /api/v2/tags/:\n    get: {}\n' >"$WORK/spec.yaml"
-check "a synthetic path goes directly under paths:" 0 - "$GATE" synthesize-spec "$WORK/spec.yaml" contract-drift-canary
-check "as a whole operation" 0 "$(printf 'paths:\n  /contract-drift-canary/:\n    get:\n      operationId: contract-drift-canary')" cat "$WORK/spec.yaml"
-printf 'openapi: 3.0.3\n' >"$WORK/spec.yaml"
-check "a spec with no paths: line cannot take one" 2 "has no top-level 'paths:' line" \
-    "$GATE" synthesize-spec "$WORK/spec.yaml" contract-drift-canary
+fresh
+check "a synthetic path goes into the parsed spec" 0 - "$GATE" synthesize-spec "$U/openapi-v2.json" contract-drift-canary
+check "as a whole operation, and the comparison names it and nothing else" 1 \
+    "$(printf '### Paths\n\n- Path `/contract-drift-canary/` added.\n\n## What to do')" compare
+printf '{"openapi": "3.0.3"}\n' >"$WORK/spec.json"
+check "a spec with no paths object cannot take one" 2 "is not a spec with a paths object" \
+    "$GATE" synthesize-spec "$WORK/spec.json" contract-drift-canary
 fresh
 check "a synthetic fixture field goes into one captured response" 0 - "$GATE" synthesize-fixture "$U/fixtures" contract-drift-canary
 check "the first, in path order, and the manifest moves with it" 1 \
@@ -399,17 +402,28 @@ check "a work dir inside the repository is refused" 2 "is inside the repository;
 check "before it is made" 0 - test ! -e "$ROOT/.contract-drift-test-work"
 printf 'x\n' >"$WORK/a-file"
 check "a work dir that cannot be made is a failed run, not drift" 2 "could not create the work dir" "$GATE" run "$WORK/a-file/work"
+check "even with a verdict in the environment, which is not this run's" 2 "could not create the work dir" \
+    env RESULT=1 "$GATE" run "$WORK/a-file/work"
+ln -s "$ROOT" "$WORK/to-repository"
+check "a path that leads into the repository through a symlink is refused" 2 "is inside the repository" \
+    "$GATE" run "$WORK/to-repository/.contract-drift-test-work"
+check "before it is made" 0 - test ! -e "$ROOT/.contract-drift-test-work"
+mkdir -p "$WORK/used" && printf '1\n' >"$WORK/used/status"
+check "a work dir holding an earlier run's files is refused" 2 "is not empty; give the gate a new or empty one" \
+    "$GATE" run "$WORK/used"
+ln -s "$WORK/used" "$WORK/used-link"
+check "and so is a symlink standing for one" 2 "could not create the work dir" "$GATE" run "$WORK/used-link"
 
 echo "--- the issue ---"
-# A fake gh on PATH: it answers from $WORK/gh/ and records each call, so the issue path's three
-# outcomes can be asserted without GitHub.
+# A fake gh on PATH: it answers from $WORK/gh/ and records each call, so the issue path's outcomes
+# can be asserted without GitHub. A file it is asked for and lacks is a failed call.
 mkdir -p "$WORK/bin" "$WORK/gh"
 cat >"$WORK/bin/gh" <<'SH'
 #!/bin/sh
 printf '%s\n' "$*" >>"$FAKE_GH/calls"
-case "$1 $2" in
-    "issue list") cat "$FAKE_GH/list" ;;
-    "issue view") cat "$FAKE_GH/view" ;;
+case "$*" in
+    "api --paginate repos/"*"/comments"*) cat "$FAKE_GH/comments" ;;
+    "api --paginate repos/"*"/issues?"*) cat "$FAKE_GH/list" ;;
 esac
 SH
 chmod +x "$WORK/bin/gh"
@@ -421,23 +435,52 @@ issue() {
     cat "$WORK/gh/calls" "$WORK/gh/out"
     return "$issue_rc"
 }
+# open <number> <key line> <body>: one open issue, as the REST API lists it.
+open_issue() {
+    php -r 'echo json_encode([["number" => (int) $argv[1], "title" => "renamed by someone", "body" => "{$argv[2]}\n{$argv[3]}", "pull_request" => null]]);' "$@"
+}
 fresh
 edit "$U/openapi-v2.json" '$d->components->schemas->Tag->properties->color = (object) ["type" => "string"];'
 compare >"$WORK/report.md" || true
 fingerprint=$(php -r 'echo hash_file("sha256", $argv[1]);' "$WORK/report.md")
+key='<!-- contract-drift-issue-title: Contract drift from the v3.2.1 baseline -->'
 
 printf '[]\n' >"$WORK/gh/list"
+: >"$WORK/gh/comments"
 check "with no open drift issue, one is opened under the baseline's title" 0 \
     "issue create --repo octoverse-id/octonomy-php --title Contract drift from the v3.2.1 baseline --label contract-drift" issue
-printf '[{"number":7,"title":"Contract drift from the v3.2.1 baseline"}]\n' >"$WORK/gh/list"
-printf 'an older report\n<!-- contract-drift-fingerprint: 0000 -->\n' >"$WORK/gh/view"
-check "with one open for a different report, the new report becomes a comment" 0 "issue comment 7" issue
+{ printf '[]'; open_issue 7 "$key" 'an older report'; } >"$WORK/gh/list"
+printf 'an older report\n<!-- contract-drift-fingerprint: 0000 -->\n' >"$WORK/gh/comments"
+check "one found on a later page by its body, whatever its title, takes the new report as a comment" 0 \
+    "issue comment 7" issue
 refute "and no second issue is opened" "issue create" issue
-printf 'the same report\n<!-- contract-drift-fingerprint: %s -->\n' "$fingerprint" >"$WORK/gh/view"
-check "with one open that already holds this report, it is read" 0 "#7 already holds this report" issue
+printf 'the same report\n<!-- contract-drift-fingerprint: %s -->\n' "$fingerprint" >"$WORK/gh/comments"
+check "with one open whose comments already hold this report, it is read" 0 "#7 already holds this report" issue
 refute "and nothing is added" "issue comment" issue
-printf '[{"number":8,"title":"[synthetic] Contract drift from the v3.2.1 baseline"}]\n' >"$WORK/gh/list"
+: >"$WORK/gh/comments"
+open_issue 7 "$key" "the first report
+<!-- contract-drift-fingerprint: $fingerprint -->" >"$WORK/gh/list"
+check "and so it is when the issue's own body holds it" 0 "#7 already holds this report" issue
+open_issue 8 '<!-- contract-drift-issue-title: [synthetic] Contract drift from the v3.2.1 baseline -->' 'a dry run' >"$WORK/gh/list"
 check "a synthetic issue is not the real one" 0 "issue create" issue
+php -r 'echo json_encode([["number" => 9, "title" => "t", "body" => $argv[1], "pull_request" => ["url" => "u"]]]);' "$key" >"$WORK/gh/list"
+check "nor is a pull request" 0 "issue create" issue
+rm -f "$WORK/gh/list"
+check "a list that fails is a failed run" 2 "could not list the open contract-drift issues" issue
+refute "and files nothing" "issue create" issue
+printf '[]\n' >"$WORK/gh/list"
+rm -f "$WORK/gh/comments"
+open_issue 7 "$key" 'an older report' >"$WORK/gh/list"
+check "and so are comments that cannot be read" 2 "could not read the comments on #7" issue
+refute "which comments nothing" "issue comment" issue
+: >"$WORK/gh/comments"
+printf '[]\n' >"$WORK/gh/list"
+{ printf '%s\n' "$key"; php -r 'echo str_repeat("\u{00e9}", 40000), "\xff";'; } >"$WORK/report.md"
+check "a long report that is not all UTF-8 is still opened" 0 "issue create" issue
+check "as UTF-8, cut on a character boundary to fit an issue" 0 "ok" php -r '
+    $body = (string) file_get_contents($argv[1]);
+    echo preg_match("//u", $body) === 1 && strlen($body) < 61000 && str_contains($body, "cut to fit an issue") ? "ok" : "bad";
+' "$WORK/report.md.issue.md"
 
 printf '\n%s passed, %s failed\n' "$passed" "$failed"
 [ "$failed" = "0" ] || exit 1

@@ -398,12 +398,17 @@ final class ContractDrift
         $error = "{$upstreamDir}/capture-error.txt";
         if (is_file($error)) {
             $lines = array_slice(preg_split('/\R/', trim(self::stable(self::read($error)))) ?: [], -40);
+            $text = implode("\n  ", $lines);
+            // Longer than any run of backticks the quoted body holds, so none can close it early and
+            // let the rest render as Markdown (a mention, a link) in the issue.
+            preg_match_all('/`+/', $text, $runs);
+            $fence = str_repeat('`', max(3, 1 + max([0, ...array_map('strlen', $runs[0])])));
 
             return ['The re-capture stopped, so no fixture was compared. The harness and the capture stop this way '
                 . 'only when the server answered something a conforming server would not (a status, a body, an '
                 . 'envelope or a count), so it is the contract moving. Ids, request ids and timestamps are replaced, '
                 . "so the same failure reads the same every week:\n\n"
-                . "  ```text\n  " . implode("\n  ", $lines) . "\n  ```"];
+                . "  {$fence}text\n  {$text}\n  {$fence}"];
         }
         $after = self::fixtureFiles("{$upstreamDir}/fixtures", 'the re-capture');
 
@@ -691,6 +696,10 @@ final class ContractDrift
      */
     private static function stable(string $text): string
     {
+        // A capture error can quote a raw body, and a report is text: bytes that are not UTF-8
+        // become U+FFFD, so the patterns here, the report's caps and GitHub all read it whole.
+        $text = (string) json_decode(json_encode($text, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
+
         return (string) preg_replace(
             [
                 '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/',

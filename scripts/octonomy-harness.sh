@@ -396,20 +396,29 @@ wait_for_postgres() {
 wait_for_ready() {
     log "waiting for /health/ready (bound: ${READY_TIMEOUT}s)"
     deadline=$(($(date +%s) + READY_TIMEOUT))
+    _ready_code=000
     while :; do
         container_running "$APP" || fail "the Octonomy container exited during startup"
         # Same clamp as above, and for the same reason: `curl --max-time 0`
         # also means no limit at all.
         left="$(budget_until "$deadline")"
         [ "$left" -gt 0 ] || break
-        if curl -fsS --max-time "$(min_int "$PROBE_TIMEOUT" "$left")" \
-            "${BASE_URL}/health/ready" >/dev/null 2>&1; then
+        _ready_code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time "$(min_int "$PROBE_TIMEOUT" "$left")" \
+            "${BASE_URL}/health/ready" 2>/dev/null)" || _ready_code=000
+        if [ "$_ready_code" = "200" ]; then
             log "Octonomy reports ready"
             return 0
         fi
         sleep_within "$deadline" "$READY_INTERVAL"
     done
-    fail "/health/ready did not return 200 within ${READY_TIMEOUT}s"
+    # A 4xx at the end is a running server refusing the probe itself: the
+    # endpoint moved or changed what it accepts. 503 is its readiness report
+    # (the database is not there yet), and 000 or another 5xx is a server
+    # that is not up, both the environment's.
+    case "$_ready_code" in
+        4??) contract_fail "$_ready_code" "/health/ready answered HTTP ${_ready_code}, not 200, at the end of ${READY_TIMEOUT}s: the readiness probe has moved or refuses the request" ;;
+    esac
+    fail "/health/ready did not return 200 within ${READY_TIMEOUT}s (last answer: HTTP ${_ready_code})"
 }
 
 # --- The assertion that makes the harness worth having -------------------------
@@ -643,9 +652,13 @@ seed_write() {
     _sw_payload="${_sw_response#* }"
     [ "$_sw_code" = "201" ] ||
         contract_fail "$_sw_code" "seeding POST /api/v2/${1} (${_sw_where}) returned HTTP ${_sw_code}, want 201: ${_sw_payload} -- sent: ${3}"
+    # The id is read from the compact form the server has always written,
+    # {"data":{"id":"<uuid>",...}}, without a JSON parser (the harness needs
+    # only docker and curl). A body in any other form is still the server's
+    # answer moving, so it stops with exit 3 and says which form it expected.
     _sw_id="$(printf '%s\n' "$_sw_payload" | sed -n 's/^{"data":{"id":"\([0-9a-f-]\{36\}\)".*/\1/p')"
     [ -n "$_sw_id" ] ||
-        contract_fail "$_sw_code" "seeding POST /api/v2/${1} (${_sw_where}) returned 201 without a {\"data\":{\"id\":...}} body: ${_sw_payload}"
+        contract_fail "$_sw_code" "seeding POST /api/v2/${1} (${_sw_where}) returned 201 with a body not in the form {\"data\":{\"id\":\"<uuid>\",...}} that the server has written until now (no envelope, another id, or another layout): ${_sw_payload}"
     printf '%s\n' "$_sw_id"
 }
 

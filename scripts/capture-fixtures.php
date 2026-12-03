@@ -616,6 +616,11 @@ final class FixtureCapture
         $raw = stream_get_contents($stream);
         $meta = stream_get_meta_data($stream);
         fclose($stream);
+        // A response cut short is the connection failing, not the server answering: its partial
+        // body must never be read as one the server chose to send (ContractMoved).
+        if ($raw === false || $meta['timed_out'] || !$meta['eof']) {
+            throw new CaptureFailed("{$method} {$url} did not deliver its whole response (timed out or cut off); is the harness up?");
+        }
 
         /** @var list<string> $lines */
         $lines = $meta['wrapper_data'] ?? [];
@@ -630,8 +635,15 @@ final class FixtureCapture
                 $responseHeaders[strtolower(trim($header))] = trim($value);
             }
         }
+        if ($status === 0) {
+            throw new CaptureFailed("{$method} {$url} answered without an HTTP status line; is the harness up?");
+        }
+        $length = $responseHeaders['content-length'] ?? null;
+        if ($length !== null && $length !== (string) strlen($raw)) {
+            throw new CaptureFailed("{$method} {$url} announced {$length} bytes and delivered " . strlen($raw) . '; the connection was cut');
+        }
 
-        return [$status, $responseHeaders, $raw === false ? '' : $raw];
+        return [$status, $responseHeaders, $raw];
     }
 
     private function app(): string
@@ -864,8 +876,9 @@ final class FixtureCapture
      * A response body, objects kept as objects. An integer beyond PHP_INT_MAX
      * would come back a float, losing digits, or with JSON_BIGINT_AS_STRING a
      * string, which a fixture would then record as a string the server never
-     * sent. Neither is the wire, so such a body is refused: no field in the
-     * contract holds one, and the SDK could not hold it as an integer either.
+     * sent; a number beyond a float's range comes back infinite, which JSON
+     * cannot write at all. Neither is the wire, so such a body is refused: no
+     * field in the contract holds one, and the SDK could not hold it either.
      */
     private static function decode(string $raw, string $label): mixed
     {
@@ -875,11 +888,37 @@ final class FixtureCapture
         } catch (\JsonException $e) {
             throw new ContractMoved("{$label} returned a body that is not JSON ({$e->getMessage()}): {$raw}");
         }
-        if (self::encode($decoded) !== self::encode($lossy)) {
-            throw new ContractMoved("{$label} returned an integer beyond PHP_INT_MAX, which a fixture cannot keep as a number: {$raw}");
+        if (self::unwritable($decoded, $lossy)) {
+            throw new ContractMoved("{$label} returned a number a fixture cannot keep as one (beyond PHP_INT_MAX, or a float's range): {$raw}");
         }
 
         return $decoded;
+    }
+
+    /**
+     * Whether a body holds a number decode() refuses, read without encoding it
+     * (which would throw on the very value it looks for). $exact is the body
+     * decoded with JSON_BIGINT_AS_STRING and $lossy without, so a string in one
+     * where the other holds a number is an integer beyond PHP_INT_MAX.
+     */
+    private static function unwritable(mixed $exact, mixed $lossy): bool
+    {
+        if (is_float($exact)) {
+            return !is_finite($exact);
+        }
+        if (is_string($exact)) {
+            return !is_string($lossy);
+        }
+        if (is_array($exact) || $exact instanceof \stdClass) {
+            $lossy = (array) $lossy;
+            foreach ((array) $exact as $key => $value) {
+                if (self::unwritable($value, $lossy[$key] ?? null)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static function encode(mixed $value, bool $pretty = false): string

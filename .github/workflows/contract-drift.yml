@@ -103,11 +103,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: scripts/contract-drift.sh report-issue "$RUNNER_TEMP/drift/report.md"
 
-      # The gate redacts each log in place as soon as its process exits, before anything can fail, so
-      # a finished run's logs carry no harness token. A cancelled or timed-out one may have stopped
-      # mid-process with a log not yet redacted, so it keeps nothing.
+      # Only the logs' redacted copies are listed. The gate writes each one whole or not at all, and
+      # the raw logs stay in drift/raw/, which no path here names, so even a cancelled run keeps
+      # nothing a token could be in.
       - name: Keep the report
-        if: ${{ !cancelled() }}
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: contract-drift-report
@@ -116,5 +116,6 @@ jobs:
             ${{ runner.temp }}/drift/canary.md
             ${{ runner.temp }}/drift/harness.log
             ${{ runner.temp }}/drift/capture.log
+            ${{ runner.temp }}/drift/to-json.log
           if-no-files-found: ignore
           retention-days: 30
