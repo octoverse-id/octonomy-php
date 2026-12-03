@@ -200,7 +200,8 @@ final class ContractDrift
             throw new CannotCompare("the specs are vendored from {$tag} but the fixtures were captured from {$version[1]}");
         }
 
-        self::write("{$dir}/source.json", self::encode(['tag' => $tag, 'commit' => $commit, 'image' => $image]) . "\n");
+        // `vendored` marks the one side whose specs are known to hold paths; see spec().
+        self::write("{$dir}/source.json", self::encode(['tag' => $tag, 'commit' => $commit, 'image' => $image, 'vendored' => true]) . "\n");
         if (!is_link("{$dir}/fixtures") && !symlink("{$root}/resources/fixtures", "{$dir}/fixtures")) {
             throw new CannotCompare("could not link {$dir}/fixtures to resources/fixtures");
         }
@@ -224,7 +225,7 @@ final class ContractDrift
         }
         $versionOnly = true;
         foreach (self::SPECS as $name => $title) {
-            $findings = self::specFindings($baselineDir, $upstreamDir, $name);
+            $findings = self::specFindings($baselineDir, $upstreamDir, $name, $baseline['vendored']);
             if ($findings !== []) {
                 $sections[$title] = $findings;
                 $versionOnly = $versionOnly && array_keys($findings) === ['Release'];
@@ -241,7 +242,7 @@ final class ContractDrift
     }
 
     /**
-     * @return array{tag: string, commit: string, image: string, synthetic: string}
+     * @return array{tag: string, commit: string, image: string, synthetic: string, vendored: bool}
      */
     private static function source(string $dir): array
     {
@@ -259,15 +260,15 @@ final class ContractDrift
         }
         $synthetic = $source->synthetic ?? '';
 
-        return $fields + ['synthetic' => is_string($synthetic) ? $synthetic : ''];
+        return $fields + ['synthetic' => is_string($synthetic) ? $synthetic : '', 'vendored' => ($source->vendored ?? false) === true];
     }
 
     /**
      * A newer release is not drift by itself: what it changed shows up in the specs and fixtures. A
      * tag that moved, or a release older than the baseline, is.
      *
-     * @param array{tag: string, commit: string, image: string, synthetic: string} $baseline
-     * @param array{tag: string, commit: string, image: string, synthetic: string} $upstream
+     * @param array{tag: string, commit: string, image: string, synthetic: string, vendored: bool} $baseline
+     * @param array{tag: string, commit: string, image: string, synthetic: string, vendored: bool} $upstream
      *
      * @return list<string>
      */
@@ -294,9 +295,9 @@ final class ContractDrift
     /**
      * @return array<string, list<string>> findings by category
      */
-    private static function specFindings(string $baselineDir, string $upstreamDir, string $name): array
+    private static function specFindings(string $baselineDir, string $upstreamDir, string $name, bool $vendored): array
     {
-        $before = self::spec("{$baselineDir}/{$name}.json", true);
+        $before = self::spec("{$baselineDir}/{$name}.json", $vendored);
         $after = self::spec("{$upstreamDir}/{$name}.json", false);
 
         $findings = [];
@@ -319,18 +320,19 @@ final class ContractDrift
     }
 
     /**
-     * A converted spec. The baseline's must hold paths: a conversion that produced none would compare
-     * clean against another that did the same. The release's may hold none, since a release can
-     * remove every path of an api_version, and against the baseline's that reads as each one removed.
+     * A converted spec. A vendored one must hold paths, since the vendored specs do: a conversion that
+     * produced none would compare clean against another that did the same. Any other may hold none,
+     * since a release can remove every path of an api_version, and against the vendored baseline
+     * that reads as each one removed; the canary compares two copies of such a release.
      */
-    private static function spec(string $path, bool $isBaseline): \stdClass
+    private static function spec(string $path, bool $vendored): \stdClass
     {
         $spec = self::decode(self::read($path), $path);
         $paths = $spec instanceof \stdClass ? $spec->paths ?? null : null;
         if (!$spec instanceof \stdClass || !is_string($spec->openapi ?? null) || !$paths instanceof \stdClass) {
             throw new CannotCompare("{$path} is not an OpenAPI document with a paths object");
         }
-        if ($isBaseline && get_object_vars($paths) === []) {
+        if ($vendored && get_object_vars($paths) === []) {
             throw new CannotCompare("{$path} has no paths, so a conversion that produced nothing would compare clean");
         }
 
@@ -618,8 +620,8 @@ final class ContractDrift
     // --- The report ---------------------------------------------------------------------
 
     /**
-     * @param array{tag: string, commit: string, image: string, synthetic: string} $baseline
-     * @param array{tag: string, commit: string, image: string, synthetic: string} $upstream
+     * @param array{tag: string, commit: string, image: string, synthetic: string, vendored: bool} $baseline
+     * @param array{tag: string, commit: string, image: string, synthetic: string, vendored: bool} $upstream
      * @param array<string, array<string, list<string>>>                           $sections
      */
     private static function report(array $baseline, array $upstream, array $sections, bool $versionOnly): string

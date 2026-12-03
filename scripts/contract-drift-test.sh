@@ -327,9 +327,15 @@ fresh
 edit "$U/openapi-v2.json" '$d = (object) ["openapi" => "3.0.3"];'
 check "a converted spec without a paths object cannot be compared" 2 "is not an OpenAPI document with a paths object" compare
 fresh
+edit "$B/source.json" '$d->vendored = true;'
 edit "$B/openapi-v2.json" '$d->paths = new stdClass();'
-check "nor a baseline with no paths, which would compare clean against a conversion that made none" 2 \
+check "nor a vendored baseline with no paths, which would compare clean against a conversion that made none" 2 \
     "has no paths, so a conversion that produced nothing would compare clean" compare
+fresh
+edit "$B/openapi-v2.json" '$d->paths = new stdClass();'
+cp "$B/openapi-v2.json" "$U/openapi-v2.json"
+"$GATE" synthesize-spec "$U/openapi-v2.json" contract-drift-canary
+check "but the canary's base, a copy of a release with no paths, still compares" 1 '- Path `/contract-drift-canary/` added.' compare
 fresh
 edit "$U/openapi-v2.json" '$d->paths = new stdClass();'
 check "but a release that removed every path is drift, path by path" 1 '- Path `/api/v2/tags/` removed.' compare
@@ -382,6 +388,7 @@ tree() {
 tree
 check "the vendored baseline lays out" 0 - php "$ENGINE" baseline "$WORK/tree" "$WORK/laid"
 check "naming the release both headers name" 0 '"commit":"' cat "$WORK/laid/source.json"
+check "and marked as the vendored side, whose specs must hold paths" 0 '"vendored":true' cat "$WORK/laid/source.json"
 check "with each spec's body, not its header" 0 "openapi: 3.0.3" head -n 1 "$WORK/laid/openapi-v2.yaml"
 tree
 printf '# an edit below the header\n' >>"$WORK/tree/docs/openapi.yaml"

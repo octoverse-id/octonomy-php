@@ -437,8 +437,9 @@ cannot be compared, rather than reading as a server change.
 | Could not compare | 2 | red | nothing: a fetch, the harness, or the gate itself failed |
 
 There is one open issue per baseline. A run whose report differs from every report on it (a newer
-release, another finding) adds a comment, and a run with the same report adds nothing. Close the issue
-in the PR that moves the baseline. The job's token can write issues and read contents, nothing more.
+release, another finding) adds a comment, and a run with the same report adds nothing. The gate finds
+the issue by its `contract-drift` label, which only triagers can set, and the first line of its body,
+so keep the label on while the issue is open. Close the issue in the PR that moves the baseline. The job's token can write issues and read contents, nothing more.
 
 A manual run takes a `tag` to check instead of the newest, and a `synthetic` change (`spec` or
 `fixture`) that proves the report and the issue path end to end; that issue is titled `[synthetic]`

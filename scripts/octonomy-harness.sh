@@ -159,7 +159,8 @@ DATABASE_URL="postgres://${PG_USER}:${PG_PASSWORD}@${DB}:5432/${PG_DB}"
 
 # --- Output helpers ------------------------------------------------------------
 
-log() { printf 'harness: %s\n' "$*" >&2; }
+# Through scrub (below), like every failure: a log line can quote a response.
+log() { printf 'harness: %s\n' "$*" | scrub >&2; }
 
 fail() {
     fail_with 1 "$*"
@@ -343,6 +344,9 @@ oneshot() {
 mint_token() {
     _mint_name="$1"
     shift
+    # Its stderr is held, not passed through: until its token is parsed nothing
+    # can redact it, and a release that moved the token there would print it.
+    _mint_err="$(mktemp)"
     _mint_output="$(
         oneshot python manage.py create_service_token \
             --name "$_mint_name" \
@@ -350,8 +354,13 @@ mint_token() {
             --scope tags:read \
             --scope tags:write \
             --scope audit:read \
-            "$@"
-    )" || fail "could not mint the service token ${_mint_name}"
+            "$@" 2>"$_mint_err"
+    )" || {
+        _mint_lines="$(wc -l <"$_mint_err" | tr -d ' ')"
+        rm -f "$_mint_err"
+        fail "could not mint the service token ${_mint_name} (its error output, ${_mint_lines} lines, is not shown since it may hold the credential; run create_service_token in the image by hand to see it)"
+    }
+    rm -f "$_mint_err"
     _mint_token="$(printf '%s\n' "$_mint_output" | sed -n 's/^Token: //p')"
     # The output is not quoted: a release that renamed the Token: line may still
     # print the credential on another, which nothing could then redact.
@@ -425,10 +434,14 @@ wait_for_ready() {
         [ "$left" -gt 0 ] || break
         _ready_code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time "$(min_int "$PROBE_TIMEOUT" "$left")" \
             "${BASE_URL}/health/ready" 2>/dev/null)" || _ready_code=000
-        if [ "$_ready_code" = "200" ]; then
-            log "Octonomy reports ready"
-            return 0
-        fi
+        # Any 2xx is ready: a release that answers 204 instead of 200 is still
+        # up, and the capture then reports the status it changed to.
+        case "$_ready_code" in
+            2??)
+                log "Octonomy reports ready (HTTP ${_ready_code})"
+                return 0
+                ;;
+        esac
         sleep_within "$deadline" "$READY_INTERVAL"
     done
     # A 3xx or 4xx at the end is a running server answering the probe with
@@ -438,7 +451,7 @@ wait_for_ready() {
     case "$_ready_code" in
         3?? | 4??) contract_fail "$_ready_code" "/health/ready answered HTTP ${_ready_code}, not 200, at the end of ${READY_TIMEOUT}s: the readiness probe has moved or refuses the request" ;;
     esac
-    fail "/health/ready did not return 200 within ${READY_TIMEOUT}s (last answer: HTTP ${_ready_code})"
+    fail "/health/ready did not return a 2xx within ${READY_TIMEOUT}s (last answer: HTTP ${_ready_code})"
 }
 
 # --- The assertion that makes the harness worth having -------------------------
