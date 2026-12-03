@@ -22,6 +22,9 @@ reference it links into.
 composer require octoverse-id/octonomy-php
 ```
 
+**Platforms:** macOS, Linux and WSL. Windows without WSL is not supported. **No telemetry:** the SDK
+sends your requests to the `base_url` you configure, and nothing anywhere else.
+
 Requests go through Guzzle unless you pass another [PSR-18 client](#http-client). The SDK ships as two
 lines, and the command installs the one your PHP can run:
 

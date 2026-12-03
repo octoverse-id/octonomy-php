@@ -355,6 +355,68 @@ A new example also needs a row in [`guide.md`](guide.md)'s table: `GuideTest` fa
 every `examples/*.php`, and fails on any link in the guide whose file or heading is gone, or on PHP or
 YAML outside its testing and framework sections, where it would duplicate an example.
 
+## DX targets
+
+What a developer meets on the way to a first call, written down as targets
+([#34](https://github.com/octoverse-id/octonomy-php/issues/34)) so that a later DX review measures
+against numbers rather than an opinion. They are targets, not claims. The release DX check
+([release.md](release.md#cutting-a-release), step 8) measures them, and each row says how.
+
+| Target | Value | Measured as |
+| --- | --- | --- |
+| Time to hello world (TTHW), warm | under 2 minutes | [the protocol below](#timing-the-first-call), with both images already pulled |
+| TTHW, cold | recorded, not targeted | the same protocol with neither image present. Pulling them dominates, and depends on the connection |
+| Steps to a first call | 2 | the commands a reader types in an empty directory with Docker running: `composer require octoverse-id/octonomy-php`, then `vendor/bin/octonomy-dev-server run examples/quickstart.php`, with no file to write and no variable to set |
+| Error messages with a fix | 10 of 10 | [the ten failures below](#the-ten-failures), each triggered once: a message counts when it carries a `Fix:` sentence, as `Internal\ErrorMessage`'s formula requires |
+| Runnable examples | 9 of 9 | every `examples/*.php` exits 0 twice in a row against one dev server, as CI's `dev-server` job runs them |
+| Resource group coverage | 8 of 8 | each group has an SDK method for every operation the vendored `openapi-v2.yaml` gives it, mapped in [`api.md`](api.md), and an example of its own. The groups are vocabularies, tags, tag aliases, tag resolution, tag assignments, resource tags and audit logs, which hold the spec's 27 operations, and the two health probes |
+| Discovery: the server's README links this SDK | yes | the `README.md` on `octoverse-id/octonomy`'s default branch names `octoverse-id/octonomy-php` ([#12](https://github.com/octoverse-id/octonomy-php/issues/12)) |
+| Discovery: repository topics and homepage | yes | `gh repo view octoverse-id/octonomy-php --json repositoryTopics,homepageUrl` shows at least one topic and a homepage (#12) |
+| Platform | macOS, Linux and WSL | the README says so where a reader installs, and says that Windows without WSL is not supported |
+
+No telemetry ships in the client, so none of these comes from users' machines. An SDK that phones home
+is a reason not to adopt it, and opt-in telemetry in a server-side library reports almost nothing.
+`src/` sends one kind of request: the caller's, through the caller's PSR-18 client, to the
+`base_url` the caller configured. The measurements are external and periodic instead.
+
+### Timing the first call
+
+The clock starts at `composer require` in an empty directory and stops when the quickstart prints its
+first tag. **Warm** means the Postgres and Octonomy images the dev server pins are already pulled;
+**cold** means neither is. Nothing else differs between them: Composer's cache is left as it is.
+Before starting, no dev server may be running on the Docker daemon, so that `run` boots one: run
+`vendor/bin/octonomy-dev-server down` in the project that booted it.
+
+```bash
+mkdir tthw && cd tthw
+start=$(date +%s)
+composer require --no-interaction --quiet octoverse-id/octonomy-php   # or :^1.0 to time the 1.x line
+vendor/bin/octonomy-dev-server run examples/quickstart.php | {
+  IFS= read -r first; echo "TTHW $(( $(date +%s) - start ))s: $first"; cat >/dev/null
+}
+vendor/bin/octonomy-dev-server down
+```
+
+Record the result with the operating system it ran on (macOS, Linux or WSL) and whether it was warm
+or cold.
+
+### The ten failures
+
+These are the ten failures whose messages, before
+[#17](https://github.com/octoverse-id/octonomy-php/issues/17), stated the problem and no fix. Each is
+triggered once with an otherwise valid client:
+
+1. no `token`
+2. no `base_url`
+3. no `tenant_id`
+4. a `base_url` that is not an absolute URL, such as `octonomy.example.com`
+5. an `http_client` that is not a PSR-18 client
+6. a string option given another type, such as a `user_agent` of `42`
+7. a number option given another type, such as a `timeout` of `'soon'`
+8. an HTTP client that fails to send, such as a `base_url` of `http://127.0.0.1:1`
+9. a 2xx answer whose body is not JSON
+10. a non-2xx answer, replayed from a capture in `resources/fixtures/v2/errors/`
+
 ## Keeping the contract current
 
 `docs/openapi.yaml` (v1) and `docs/openapi-v2.yaml` (v2) are vendored from the Octonomy server at the

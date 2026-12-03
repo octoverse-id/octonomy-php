@@ -65,7 +65,26 @@ mode, which fails if `CHANGELOG.md` has no release heading. All must pass.
    ```bash
    composer show octoverse-id/octonomy-php --all | grep versions
    ```
-8. Close the milestone/issue and delete the release branch.
+8. **Run the DX check.** It is required for every release, and it never blocks one. The SDK ships no
+   telemetry, so this is how the project learns how adoption is going.
+   [development.md](https://github.com/octoverse-id/octonomy-php/blob/main/docs/development.md#dx-targets)
+   on `main` defines each DX target and how to measure it. Post the results as a comment on the
+   release PR, headed `DX check v<version>`:
+   - **Packagist installs** since the previous release: `downloads.total` from
+     `curl -fsS https://packagist.org/packages/octoverse-id/octonomy-php.json | jq .package.downloads`,
+     and its difference from the previous DX check's total.
+   - **GitHub traffic and referrers:** `gh api repos/octoverse-id/octonomy-php/traffic/views`, then
+     the same for `traffic/clones` and `traffic/popular/referrers`. GitHub keeps 14 days only, so
+     say how much of the time since the previous release they cover.
+   - **Recurring themes** in the issues opened since the previous release
+     (`gh issue list --state all --search "created:>=<previous release date>"`), and in Discussions
+     once they are enabled.
+   - **Warm TTHW**, re-timed against the protocol, with the operating system it ran on. For a 1.x
+     release, require `octoverse-id/octonomy-php:^1.0`.
+   - **Every other target**, met or missed, with its number.
+
+   A missed target is not a reason to hold the release. It becomes an issue labelled `dx`.
+9. Close the milestone/issue and delete the release branch.
 
 ## The release-line guard
 
