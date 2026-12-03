@@ -386,8 +386,10 @@ The clock starts at `composer require` in an empty directory and stops when the 
 first tag. **Warm** means the Postgres and Octonomy images the dev server pins are already pulled;
 **cold** means neither is. Nothing else differs between them: Composer's cache is left as it is.
 
-The run boots a dev server of its own, under a name no other run shares and on a port of its own
-(pick a free one), so it never reuses a running server, and its teardown removes nothing but its own.
+The run boots a dev server of its own, under a random name no other run shares, so it never reuses a
+running server and its teardown removes nothing but its own. It listens on `OCTONOMY_HARNESS_PORT`,
+8090 unless you set another free port, and clears every other `OCTONOMY_HARNESS_*` variable it
+inherits, so it boots the pinned images and keeps its env file under its own `vendor/`.
 Save the script as `tthw.sh` and pass the exact version measured: the release under check, such as
 `bash tthw.sh 2.0.0` or `bash tthw.sh 1.0.1`, or before the first release `dev-main` (2.x) or
 `dev-support/php7.4` (1.x). Run it as a script: pasted into an interactive shell, `set -e` would
@@ -396,12 +398,16 @@ close the shell on a failure.
 ```bash
 set -euo pipefail
 VERSION=${1:?usage: bash tthw.sh <version>}
-export OCTONOMY_HARNESS_PREFIX="octonomy-tthw-$$" OCTONOMY_HARNESS_PORT=8090
+port=${OCTONOMY_HARNESS_PORT:-8090}
+for name in $(compgen -v OCTONOMY_HARNESS_); do unset "$name"; done
+export OCTONOMY_HARNESS_PORT=$port
+export OCTONOMY_HARNESS_PREFIX="octonomy-tthw-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
 mkdir tthw                # refuses a directory that already exists
-cd tthw
-trap 'vendor/bin/octonomy-dev-server down >/dev/null 2>&1 || true' EXIT
+cd ./tthw                 # ./ so that CDPATH cannot pick another tthw
 start=$(date +%s)
 composer require --no-interaction --quiet "octoverse-id/octonomy-php:$VERSION"
+trap 'vendor/bin/octonomy-dev-server down >/dev/null 2>&1 ||
+  echo "teardown failed: remove the containers named $OCTONOMY_HARNESS_PREFIX-*" >&2' EXIT
 vendor/bin/octonomy-dev-server run examples/quickstart.php | {
   IFS= read -r first
   echo $(( $(date +%s) - start )) > elapsed
@@ -414,9 +420,10 @@ vendor/bin/octonomy-dev-server run examples/quickstart.php | {
 echo "TTHW $(cat elapsed)s for octoverse-id/octonomy-php:$VERSION"
 ```
 
-A run that fails anywhere, or whose quickstart does not start with a new tag, prints no TTHW. Record
-each sample with the version, the operating system it ran on (macOS, Linux or WSL), and whether it
-was warm or cold.
+A run that fails anywhere, or whose quickstart does not start with a new tag, prints no TTHW. The
+teardown runs on exit, after the TTHW line, so a teardown that fails leaves the sample valid and says
+what to remove. Record each sample with the version, the operating system it
+ran on (macOS, Linux or WSL), and whether it was warm or cold.
 
 ### The ten failures
 

@@ -84,15 +84,20 @@ mode, which fails if `CHANGELOG.md` has no release heading. All must pass.
      Discussions once they are enabled. List the issues, every page and no pull requests, with
      ```bash
      gh api --paginate 'repos/octoverse-id/octonomy-php/issues?state=all&per_page=100' \
-       --jq '.[] | select(.pull_request | not) | select(.created_at >= "<published>") | "#\(.number) \(.title)"'
+       --jq '.[] | select(.pull_request | not)
+             | select(.created_at >= "<from>" and .created_at < "<to>") | "#\(.number) \(.title)"'
      ```
-     where `<published>` is `gh release view v<previous> --json publishedAt -q .publishedAt`, or
-     empty on the first release, which then lists every issue. A full timestamp gives two releases on
-     one day separate windows.
+     where `<to>` is this release's `publishedAt` and `<from>` the previous release's, each read with
+     `gh release view v<version> --json publishedAt -q .publishedAt`. On the first release `<from>`
+     is empty, which takes every issue before it. Full timestamps keep the windows apart, even for two
+     releases on one day.
    - **Warm TTHW**, timed with the protocol for this exact version (`bash tthw.sh <version>`), with
      the operating system it ran on.
-   - **Every target with a value**, met or missed, with its number. Record a cold TTHW too when one
-     was timed. It has no value to meet, so it is never met or missed.
+   - **Every target with a value**, met or missed, with its number. Measure it on this release's
+     tag, not on `main`: its examples, its `api.md` and its error messages. Count the steps to a first
+     call on a PHP that installs this line with a bare `composer require`: 8.2 or later for 2.x, 7.4
+     to 8.1 for 1.x. Record a cold TTHW too when one was timed. It has no value to meet, so it is
+     never met or missed.
 
    A missed target is not a reason to hold the release. It becomes an issue labelled `dx`.
 9. Close the milestone/issue and delete the release branch.
