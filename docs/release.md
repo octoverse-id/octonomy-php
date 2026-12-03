@@ -77,7 +77,8 @@ mode, which fails if `CHANGELOG.md` has no release heading. All must pass.
    - **Packagist installs:** `downloads.total` from
      `curl -fsS https://packagist.org/packages/octoverse-id/octonomy-php.json | jq -n -e 'input | .package.downloads.total | numbers'`,
      and its difference from the previous DX check's total. When that prints no number and exits
-     non-zero, record the installs as unavailable, never as 0.
+     non-zero, record the installs as unavailable, never as 0. The difference is unavailable whenever
+     either total is; the next check still records its own total.
    - **GitHub traffic and referrers:** `gh api repos/octoverse-id/octonomy-php/traffic/views`, then
      the same for `traffic/clones` and `traffic/popular/referrers`. GitHub keeps 14 days only, so
      say how much of the time since the previous release they cover.

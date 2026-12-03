@@ -391,7 +391,8 @@ running server and its teardown removes nothing but its own. It listens on `OCTO
 8090 unless you set another free port, and clears every other `OCTONOMY_HARNESS_*` variable it
 inherits, so it boots the pinned images and keeps its env file under its own `vendor/`. It pins
 Composer's manifest, `vendor/` and `vendor/bin` to its own directory, which no inherited variable
-or global Composer config can then move.
+or global Composer config can then move, and names that directory as Composer's working directory,
+so Composer never looks for a project in a parent directory.
 Save the script as `tthw.sh` and pass the exact version measured: the release under check, such as
 `bash tthw.sh 2.0.0` or `bash tthw.sh 1.0.1`, or before the first release `dev-main` (2.x) or
 `dev-support/php7.4` (1.x). Run it as a script: pasted into an interactive shell, `set -e` would
@@ -409,7 +410,8 @@ export COMPOSER=composer.json COMPOSER_VENDOR_DIR=vendor COMPOSER_BIN_DIR=vendor
 mkdir tthw                # refuses a directory that already exists
 cd ./tthw                 # ./ so that CDPATH cannot pick another tthw
 start=$(date +%s)
-composer require --no-interaction --quiet "octoverse-id/octonomy-php:$VERSION"
+# --working-dir stops a global use-parent-dir from sending the require to a parent project
+composer require --working-dir "$PWD" --no-interaction --quiet "octoverse-id/octonomy-php:$VERSION"
 teardown() {
   vendor/bin/octonomy-dev-server down >/dev/null 2>&1 || true
   # down ignores Docker's errors, so look for what it should have removed
