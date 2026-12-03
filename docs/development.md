@@ -401,8 +401,10 @@ to its commit and its image digest, and then compares two things with the baseli
 - **The fixtures**, re-captured by `scripts/capture-fixtures.php` against that image in a harness of
   its own (prefix `octonomy-php-drift`) and written to a temporary directory, against
   `resources/fixtures`, file by file and value by value. Neither spec models either response
-  envelope, so a schema diff cannot see a runtime body change; this half can. A capture that stops is
-  reported as a finding, since the capture stops on any status a conforming server would not return.
+  envelope, so a schema diff cannot see a runtime body change; this half can. A harness or a capture
+  that stops on the server's answer, a status or a shape a conforming server would not return, exits
+  3, and that is reported as a finding, with run-to-run details such as ids and ports replaced so the
+  same failure reads the same every week. Any other failure of either is a failed run, never drift.
 
 A newer release is not drift by itself; what it changed is. One that changed only its version is
 reported as such, so the baseline can move as a pin move. A baseline tag that now resolves to another
@@ -413,10 +415,16 @@ offline (`--network none`): PHP has no YAML reader, and the image is pulled for 
 `scripts/contract-drift.php` does the comparing and writes the report; it reads plain files, which
 is what lets `scripts/contract-drift-test.sh` prove each finding with a modified copy.
 
-**The canary.** Before a run reports, it adds a synthetic path to a copy of the release's v2 spec and a
-synthetic field to one of its fixtures, and requires the comparison to name both. A gate that quietly
-stopped reading half its input would otherwise stay green every week, indistinguishable from one that
-works.
+**The canary.** Before a run reports, it compares two copies of the release's own side, one with a
+synthetic path added to its v2 spec and a synthetic field added to one captured response, and requires
+the comparison to name both. Comparing the release with itself keeps the canary's findings apart from
+real drift, however much of that there is. A gate that quietly stopped reading half its input would
+otherwise stay green every week, indistinguishable from one that works.
+
+**Harness tokens stay out.** Every log the gate prints, keeps or reports from is redacted in place
+first, and in GitHub Actions it is replayed with workflow commands stopped, so a response body cannot
+pose as `::add-mask::` or `::error::`. A corpus whose `manifest.json` does not match its files cannot
+be compared, rather than reading as a server change.
 
 **In CI** (`contract-drift.yml`) it runs every Monday and on demand. Its outcomes stay apart:
 

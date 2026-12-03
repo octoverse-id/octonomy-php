@@ -6,7 +6,7 @@
 #   scripts/contract-drift.sh run <work-dir>          # check, writing <work-dir>/report.md
 #   scripts/contract-drift.sh report-issue <report>   # open the drift issue, or update the open one (CI)
 #   scripts/contract-drift.sh synthesize-spec <yaml> <name>        # add the path /<name>/, in place
-#   scripts/contract-drift.sh synthesize-fixture <fixtures> <name> # add the field <name>, in place
+#   scripts/contract-drift.sh synthesize-fixture <fixtures> <name> # add a response field, in place
 #
 # `run` exits 0 when nothing moved, 1 on drift, and 2 when the comparison could not be made. The two
 # failures stay apart on purpose: a gate that could not fetch or boot must never be read as one that
@@ -26,14 +26,24 @@
 # of its own, and a dependency added only to read two files once a week would be one more thing to
 # keep current. The image is pulled for the capture anyway.
 #
-# THE CANARY. Before trusting a clean answer, `run` proves the gate can still give a dirty one: it
-# copies the release's side, adds a synthetic path to its v2 spec and a synthetic field to one
-# fixture, and requires the comparison to name both. A comparison that silently stopped reading
-# half its input would otherwise stay green every week, and a permanently green broken gate looks
-# exactly like a working one.
+# DRIFT OR FAILURE. The harness and the capture both exit 3 when the server ANSWERED but not as a
+# conforming one would (a status, a body, an envelope, a count), and 1 for anything else (no answer,
+# Docker, a write). A 3 is a finding: the report quotes it and the run exits 1. Anything else is a
+# failed run, exit 2.
 #
-# THE BASELINE NEVER MOVES HERE. Nothing below writes into the repository. Moving the pin, the
-# specs and the corpus is a reviewed PR, which also names the tag in docs/versioning.md.
+# THE CANARY. Before trusting a clean answer, `run` proves the gate can still give a dirty one: it
+# copies the release's side, adds a synthetic path to the copy's v2 spec and a synthetic field to one
+# of its responses, compares the copy with the untouched side, and requires both to be named. A
+# comparison that silently stopped reading half its input would otherwise stay green every week, and
+# a permanently green broken gate looks exactly like a working one.
+#
+# UNTRUSTED OUTPUT. What the harness and the capture print can quote a response body. Before any of it
+# reaches a log, a report or an artifact, every harness token is redacted, and in GitHub Actions it is
+# replayed with workflow commands stopped, so a body cannot pose as `::add-mask::` or `::error::`.
+#
+# THE BASELINE NEVER MOVES HERE. Nothing below writes into the repository, and `run` refuses a work
+# dir inside it. Moving the pin, the specs and the corpus is a reviewed PR, which also names the tag
+# in docs/versioning.md.
 #
 # Environment:
 #   OCTONOMY_DRIFT_TAG        a vX.Y.Z release to check instead of the newest; the same tag gives
@@ -50,7 +60,7 @@
 
 set -eu
 
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 ENGINE="$ROOT/scripts/contract-drift.php"
 HARNESS="$ROOT/scripts/octonomy-harness.sh"
 
@@ -96,6 +106,41 @@ require() {
     for _tool in "$@"; do
         command -v "$_tool" >/dev/null 2>&1 || fail "$_tool is not installed or not on PATH"
     done
+}
+
+# --- Untrusted output ------------------------------------------------------------
+
+# redact <file>: every harness token out of a file, in place. Each one the harness minted is
+# octo_<hex>_<urlsafe>, so the pattern catches them all even when the harness died before writing
+# its env file, and the env file's own values are removed by name as well.
+redact() {
+    php -r '
+        $file = $argv[1];
+        $text = (string) file_get_contents($file);
+        $env = $argv[2] !== "" && is_file($argv[2]) ? (string) file_get_contents($argv[2]) : "";
+        preg_match_all("/^[A-Z_]*_TOKEN=(.+)$/m", $env, $tokens);
+        $text = str_replace($tokens[1], "[redacted]", $text);
+        file_put_contents($file, preg_replace("/octo_[A-Za-z0-9_-]+/", "[redacted]", $text));
+    ' "$1" "${OCTONOMY_HARNESS_ENV_FILE:-}"
+}
+
+# replay <file>: print a redacted log of something untrusted. In GitHub Actions the runner would
+# otherwise act on any line that looks like a workflow command, so commands are stopped around it.
+replay() {
+    redact "$1"
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then
+        _resume=$(php -r 'echo bin2hex(random_bytes(16));')
+        printf '::stop-commands::%s\n' "$_resume"
+        cat "$1" >&2
+        printf '::%s::\n' "$_resume"
+    else
+        cat "$1" >&2
+    fi
+}
+
+# finding <log> <file>: the error lines of a harness or capture log that stopped on the contract.
+finding() {
+    grep -E '^(harness: ERROR|capture-fixtures): ' "$1" >"$2" || tail -n 20 "$1" >"$2"
 }
 
 # --- Which release -------------------------------------------------------------
@@ -170,52 +215,107 @@ cmd_synthesize_spec() {
 
 # --- The fixtures ----------------------------------------------------------------
 
-# synthesize-fixture <fixtures> <name>: one field the server never sent, in one captured response.
+# synthesize-fixture <fixtures> <name>: one field the server never sent, in the body of the first
+# captured response (in path order) whose body is an object, so it needs no particular endpoint or
+# envelope. The manifest's hash moves with it, as a capture's would.
 cmd_synthesize_fixture() {
     [ $# -eq 2 ] || fail "usage: scripts/contract-drift.sh synthesize-fixture <fixtures-dir> <name>"
     php -r '
-        $file = $argv[1] . "/v2/tags/get.json";
-        $fixture = is_file($file) ? json_decode((string) file_get_contents($file)) : null;
-        if (!($fixture->response->body->data ?? null) instanceof stdClass) {
-            fwrite(STDERR, "{$file} has no response.body.data object to add a synthetic field to\n");
-            exit(1);
+        $dir = rtrim($argv[1], "/");
+        $field = str_replace("-", "_", $argv[2]);
+        $files = [];
+        if (is_dir($dir)) {
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) as $file) {
+                $relative = substr($file->getPathname(), strlen($dir) + 1);
+                if ($file->isFile() && $relative !== "manifest.json") {
+                    $files[] = $relative;
+                }
+            }
         }
-        $fixture->response->body->data->{$argv[2]} = true;
-        file_put_contents($file, json_encode($fixture, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION) . "\n");
-    ' "$1" "$(printf '%s' "$2" | tr - _)" || fail "could not add a synthetic field to $1"
+        sort($files);
+        foreach ($files as $relative) {
+            $fixture = json_decode((string) file_get_contents("{$dir}/{$relative}"));
+            if (!(($fixture->response ?? null)->body ?? null) instanceof stdClass) {
+                continue;
+            }
+            $fixture->response->body->{$field} = true;
+            $flags = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;
+            file_put_contents("{$dir}/{$relative}", json_encode($fixture, $flags) . "\n");
+            $manifest = json_decode((string) file_get_contents("{$dir}/manifest.json"));
+            $manifest->fixtures->{$relative} = "sha256:" . hash_file("sha256", "{$dir}/{$relative}");
+            file_put_contents("{$dir}/manifest.json", json_encode($manifest, $flags) . "\n");
+            exit(0);
+        }
+        fwrite(STDERR, "{$dir} holds no captured response with an object body to add a synthetic field to\n");
+        exit(1);
+    ' "$1" "$2" || fail "could not add a synthetic field to $1"
 }
 
-# Boot a harness on the release's image and capture into the work dir. A capture that stops is a
-# finding, not a failed run: capture-fixtures.php stops on any status a conforming server would not
-# return, which is what a moved contract looks like. A harness that cannot boot is a failed run.
-capture() {
+# up_harness: boot a harness on the release's image, setting HARNESS_UP to 1 when it is up. Exit 3
+# from it is the contract moving, kept as a finding (HARNESS_UP stays empty); anything else is a
+# failed run. It answers through a variable, not its status: a function called as an `if`
+# condition runs with set -e off.
+up_harness() {
+    HARNESS_UP=
     OCTONOMY_HARNESS_IMAGE=$IMAGE
     OCTONOMY_HARNESS_PREFIX="${OCTONOMY_HARNESS_PREFIX:-octonomy-php-drift}"
     OCTONOMY_HARNESS_ENV_FILE="$WORK/harness.env"
     export OCTONOMY_HARNESS_IMAGE OCTONOMY_HARNESS_PREFIX OCTONOMY_HARNESS_ENV_FILE
     BOOTED=1
-    "$HARNESS" up || fail "the harness could not boot ${IMAGE}; its log is above"
+    # GITHUB_ACTIONS is emptied so the harness writes plain lines: its annotations would be replayed
+    # with workflow commands stopped anyway, and this script annotates what matters itself.
+    if GITHUB_ACTIONS='' "$HARNESS" up 2>"$WORK/harness.log"; then
+        _status=0
+    else
+        _status=$?
+    fi
+    replay "$WORK/harness.log"
+    case "$_status" in
+        0) ;;
+        3)
+            log "the harness stopped on the server's answer; reporting it as a finding"
+            finding "$WORK/harness.log" "$WORK/upstream/capture-error.txt"
+            return 0
+            ;;
+        *) fail "the harness could not boot ${IMAGE} (exit ${_status}); its log is above" ;;
+    esac
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
-        # The same masking as ci.yml's integration job: the server is ephemeral, but a token in a
-        # job log is still a leak.
+        # The same masking as ci.yml's integration job, for anything later steps print.
         while IFS= read -r _line; do
             case "${_line%%=*}" in
                 *_TOKEN) printf '::add-mask::%s\n' "${_line#*=}" ;;
             esac
         done <"$OCTONOMY_HARNESS_ENV_FILE"
     fi
-    if (
-        set -a
-        . "$OCTONOMY_HARNESS_ENV_FILE"
-        set +a
-        php "$ROOT/scripts/capture-fixtures.php" "$WORK/upstream/fixtures"
-    ) 2>"$WORK/capture.log"; then
-        cat "$WORK/capture.log" >&2
-    else
-        cat "$WORK/capture.log" >&2
-        log "the capture stopped; reporting it as a finding"
-        tail -n 40 "$WORK/capture.log" >"$WORK/upstream/capture-error.txt"
-        rm -rf "$WORK/upstream/fixtures"
+    HARNESS_UP=1
+}
+
+# Capture into the work dir. A capture that stopped on the server's answer (exit 3) is a finding: it
+# stops on any status or shape a conforming server would not return, which is what a moved contract
+# looks like. Any other failure is a failed run.
+capture() {
+    up_harness
+    if [ -n "$HARNESS_UP" ]; then
+        if (
+            set -a
+            . "$OCTONOMY_HARNESS_ENV_FILE"
+            set +a
+            GITHUB_ACTIONS='' php "$ROOT/scripts/capture-fixtures.php" "$WORK/upstream/fixtures"
+        ) 2>"$WORK/capture.log"; then
+            _status=0
+        else
+            _status=$?
+        fi
+        replay "$WORK/capture.log"
+        case "$_status" in
+            0) ;;
+            3)
+                log "the capture stopped on the server's answer; reporting it as a finding"
+                finding "$WORK/capture.log" "$WORK/upstream/capture-error.txt"
+                rm -rf "$WORK/upstream/fixtures"
+                ;;
+            *) fail "the capture failed (exit ${_status}) for a reason other than the server's answer; its log is above" ;;
+        esac
     fi
     "$HARNESS" down
     BOOTED=
@@ -230,45 +330,67 @@ finish() {
     if [ -n "${BOOTED:-}" ]; then
         "$HARNESS" down >/dev/null 2>&1 || true
     fi
-    if [ -f "$WORK/status" ]; then
+    if [ -n "${WORK:-}" ] && [ -f "$WORK/status" ]; then
         exit "$(cat "$WORK/status")"
     fi
     exit 2
 }
 
-# compare <dir> <report>: the engine's verdict, as a number, without set -e ending the run on drift.
+# compare <baseline> <side> <report>: the engine's verdict, as a number, without set -e ending the
+# run on drift.
 compare() {
-    if php "$ENGINE" compare "$WORK/baseline" "$1" >"$2"; then
+    if php "$ENGINE" compare "$1" "$2" >"$3"; then
         VERDICT=0
     else
         VERDICT=$?
     fi
 }
 
+# The canary compares two copies of the release's side, one untouched and one with a synthetic
+# change in each half, so no real finding (and no cap on how many are listed) can hide either. When
+# the capture stopped, the corpus stands in for the fixtures.
 canary() {
-    rm -rf "$WORK/canary"
-    cp -R "$WORK/upstream" "$WORK/canary"
+    rm -rf "$WORK/canary-base" "$WORK/canary"
+    cp -R "$WORK/upstream" "$WORK/canary-base"
+    if [ ! -d "$WORK/canary-base/fixtures" ]; then
+        rm -f "$WORK/canary-base/capture-error.txt"
+        cp -RL "$WORK/baseline/fixtures" "$WORK/canary-base/fixtures"
+    fi
+    cp -R "$WORK/canary-base" "$WORK/canary"
     cmd_synthesize_spec "$WORK/canary/openapi-v2.yaml" "$CANARY"
     to_json "$WORK/canary/openapi-v2.yaml" "$WORK/canary/openapi-v2.json"
-    if [ -d "$WORK/canary/fixtures" ]; then
-        cmd_synthesize_fixture "$WORK/canary/fixtures" "$CANARY"
-    fi
-    compare "$WORK/canary" "$WORK/canary.md"
+    cmd_synthesize_fixture "$WORK/canary/fixtures" "$CANARY"
+    compare "$WORK/canary-base" "$WORK/canary" "$WORK/canary.md"
     [ "$VERDICT" -eq 1 ] || fail "the gate's canary: a synthetic change compared as exit ${VERDICT}, not as drift, so a clean answer from this gate cannot be trusted"
     grep -qF "/${CANARY}/" "$WORK/canary.md" || fail "the gate's canary: the report does not name the synthetic path /${CANARY}/"
-    if [ -d "$WORK/canary/fixtures" ]; then
-        grep -qF "$(printf '%s' "$CANARY" | tr - _)" "$WORK/canary.md" ||
-            fail "the gate's canary: the report does not name the synthetic fixture field"
-    fi
+    grep -qF "$(printf '%s' "$CANARY" | tr - _)" "$WORK/canary.md" ||
+        fail "the gate's canary: the report does not name the synthetic fixture field"
     log "canary: the gate still reports a synthetic spec change and a synthetic fixture change"
 }
 
+inside_repository() {
+    case "$1/" in
+        "$ROOT/"*) fail "the work dir $1 is inside the repository; the gate never writes there" ;;
+    esac
+}
+
 cmd_run() {
-    [ $# -eq 1 ] || fail "usage: scripts/contract-drift.sh run <work-dir>"
-    mkdir -p "$1"
-    WORK=$(cd "$1" && pwd)
-    rm -rf "$WORK/status" "$WORK/report.md" "$WORK/baseline" "$WORK/upstream" "$WORK/canary" "$WORK/canary.md"
+    # First, so that even a work dir that cannot be made exits 2 and never 1.
     trap finish EXIT
+    [ $# -eq 1 ] || fail "usage: scripts/contract-drift.sh run <work-dir>"
+    # Refused before it is made, as written, and again once symlinks are resolved.
+    # WORK is set only once it passes, since finish() reads a status file from it.
+    case "$1" in
+        /*) _work=$1 ;;
+        *) _work="$(pwd -P)/$1" ;;
+    esac
+    inside_repository "$_work"
+    mkdir -p "$_work" 2>/dev/null || fail "could not create the work dir $1"
+    _work=$(cd "$_work" && pwd -P) || fail "could not enter the work dir $1"
+    inside_repository "$_work"
+    WORK=$_work
+    rm -rf "$WORK/status" "$WORK/report.md" "$WORK/baseline" "$WORK/upstream" \
+        "$WORK/canary-base" "$WORK/canary" "$WORK/canary.md"
     require php docker gh
     case "${OCTONOMY_DRIFT_SYNTHETIC:-}" in
         '' | none) SYNTHETIC_KIND= ;;
@@ -300,7 +422,7 @@ cmd_run() {
     fi
 
     canary
-    compare "$WORK/upstream" "$WORK/report.md"
+    compare "$WORK/baseline" "$WORK/upstream" "$WORK/report.md"
     [ "$VERDICT" -le 1 ] || fail "the comparison could not be made; the reason is above"
     printf '%s\n' "$VERDICT" >"$WORK/status"
     if [ "$VERDICT" -eq 1 ]; then

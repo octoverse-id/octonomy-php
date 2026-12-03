@@ -96,20 +96,25 @@ jobs:
           echo "status=$status" >> "$GITHUB_OUTPUT"
           [ "$status" -le 1 ]
 
+      # Before the upload, so that an artifact service having a bad minute cannot cost the issue.
+      - name: Open or update the drift issue
+        if: steps.drift.outputs.status == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/contract-drift.sh report-issue "$RUNNER_TEMP/drift/report.md"
+
+      # The gate redacts each log in place as soon as its process exits, before anything can fail, so
+      # a finished run's logs carry no harness token. A cancelled or timed-out one may have stopped
+      # mid-process with a log not yet redacted, so it keeps nothing.
       - name: Keep the report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: contract-drift-report
           path: |
             ${{ runner.temp }}/drift/report.md
             ${{ runner.temp }}/drift/canary.md
+            ${{ runner.temp }}/drift/harness.log
             ${{ runner.temp }}/drift/capture.log
           if-no-files-found: ignore
           retention-days: 30
-
-      - name: Open or update the drift issue
-        if: steps.drift.outputs.status == '1'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/contract-drift.sh report-issue "$RUNNER_TEMP/drift/report.md"

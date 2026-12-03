@@ -86,6 +86,25 @@ edit() {
     ' "$1" "$2"
 }
 
+# seal <dir>: rewrite a side's fixture manifest to describe its files, as a capture writes it. A
+# case that edits a fixture stands for a server that sent it that way, so the capture would have
+# hashed what it wrote; compare() seals both sides first. A side whose capture stopped has none.
+seal() {
+    [ -d "$1/fixtures" ] || return 0
+    php -r '
+        $dir = $argv[1] . "/fixtures";
+        $fixtures = [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) as $file) {
+            $relative = substr($file->getPathname(), strlen($dir) + 1);
+            if ($relative !== "manifest.json") {
+                $fixtures[$relative] = "sha256:" . hash_file("sha256", $file->getPathname());
+            }
+        }
+        ksort($fixtures);
+        file_put_contents("{$dir}/manifest.json", json_encode(["server" => ["version" => "3.2.1"], "fixtures" => $fixtures]) . "\n");
+    ' "$1"
+}
+
 # side <dir>: one side of a comparison, the same on both until a case edits it. Small, but shaped
 # like the real thing: a parameters list, a numeric status key, a request body, component schemas,
 # and fixtures holding an object, an empty object, a list and a status.
@@ -125,7 +144,6 @@ side() {
 }
 JSON
     done
-    printf '%s\n' '{"server":{"version":"3.2.1"},"fixtures":{}}' >"$1/fixtures/manifest.json"
     cat >"$1/fixtures/v2/tags/get.json" <<'JSON'
 {
     "request": {"method": "GET", "path": "/api/v2/tags/1"},
@@ -138,6 +156,7 @@ JSON
     "response": {"status": 200, "body": {"data": [{"id": "1"}], "pagination": {"total": 1}}}
 }
 JSON
+    seal "$1"
 }
 
 B="$WORK/baseline"
@@ -147,6 +166,11 @@ fresh() {
     side "$U"
 }
 compare() {
+    seal "$B"
+    seal "$U"
+    php "$ENGINE" compare "$B" "$U"
+}
+unsealed() {
     php "$ENGINE" compare "$B" "$U"
 }
 
@@ -271,8 +295,11 @@ check "a fixture only in the baseline" 1 '- `v1/tags/list.json`: only in the bas
 
 fresh
 rm -rf "$U/fixtures"
-printf 'capture-fixtures: tags/get answered 500, expected 200\n' >"$U/capture-error.txt"
-check "a capture that stopped is a finding, with its message" 1 "tags/get answered 500, expected 200" compare
+printf '%s\n' 'capture-fixtures: GET /api/v2/tags/0b7e1c2a-9d4f-4e3b-8a6c-2f1d3e4b5a69 returned HTTP 500, want 200: {"request_id":"req_0123456789abcdef0123456789abcdef","at":"2026-12-01T10:11:12.345678Z","url":"http://127.0.0.1:8010/x","token":"octo_ab12_Zz-9"}' >"$U/capture-error.txt"
+check "a capture that stopped on the server's answer is a finding, with its message" 1 "returned HTTP 500, want 200" compare
+check "with what changes between runs replaced, so the same failure reads the same" 1 \
+    'GET /api/v2/tags/<uuid> returned HTTP 500, want 200: {"request_id":"req_<id>","at":"<timestamp>","url":"<harness>/x","token":"[redacted]"}' compare
+refute "and no token left in it" "octo_ab12" compare
 
 fresh
 edit "$U/fixtures/v2/tags/get.json" 'for ($i = 0; $i < 30; $i++) { $d->response->body->data->{"f{$i}"} = $i; }'
@@ -299,6 +326,14 @@ check "a fixture that is not JSON cannot be compared" 2 "is not valid JSON" comp
 fresh
 rm "$U/source.json"
 check "a side without its source cannot be compared" 2 "could not read" compare
+fresh
+edit "$B/fixtures/v2/tags/get.json" '$d->response->status = 201;'
+check "a corpus whose files do not match its manifest cannot be compared" 2 \
+    "the baseline corpus's manifest.json at $B/fixtures does not match its files: v2/tags/get.json does not hash to its manifest entry" unsealed
+fresh
+rm "$B/fixtures/v1/tags/list.json"
+check "nor one whose manifest lists a file it lacks, which would read as a server change" 2 \
+    "v1/tags/list.json is in the manifest but not on disk" unsealed
 
 echo "--- which release ---"
 releases() {
@@ -346,7 +381,24 @@ check "a spec with no paths: line cannot take one" 2 "has no top-level 'paths:' 
     "$GATE" synthesize-spec "$WORK/spec.yaml" contract-drift-canary
 fresh
 check "a synthetic fixture field goes into one captured response" 0 - "$GATE" synthesize-fixture "$U/fixtures" contract-drift-canary
-check "and the comparison names it" 1 '`response.body.data.contract_drift_canary` added: `true`.' compare
+check "the first, in path order, and the manifest moves with it" 1 \
+    '- `v1/tags/list.json`:
+  - `response.body.contract_drift_canary` added: `true`.' unsealed
+fresh
+edit "$U/fixtures/v1/tags/list.json" '$d->response->body = [];'
+seal "$U"
+check "a response whose body is not an object is passed over" 0 - "$GATE" synthesize-fixture "$U/fixtures" contract-drift-canary
+check "for the next one" 0 '"contract_drift_canary": true' cat "$U/fixtures/v2/tags/get.json"
+rm -rf "$WORK/empty" && mkdir -p "$WORK/empty" && printf '{"fixtures":{}}\n' >"$WORK/empty/manifest.json"
+check "a corpus with no object body cannot take one" 2 "holds no captured response with an object body" \
+    "$GATE" synthesize-fixture "$WORK/empty" contract-drift-canary
+
+echo "--- the work dir ---"
+check "a work dir inside the repository is refused" 2 "is inside the repository; the gate never writes there" \
+    "$GATE" run "$ROOT/.contract-drift-test-work"
+check "before it is made" 0 - test ! -e "$ROOT/.contract-drift-test-work"
+printf 'x\n' >"$WORK/a-file"
+check "a work dir that cannot be made is a failed run, not drift" 2 "could not create the work dir" "$GATE" run "$WORK/a-file/work"
 
 echo "--- the issue ---"
 # A fake gh on PATH: it answers from $WORK/gh/ and records each call, so the issue path's three

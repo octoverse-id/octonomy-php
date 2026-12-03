@@ -12,6 +12,7 @@
 #
 # Usage:
 #   scripts/octonomy-harness.sh up      # boot, verify, seed, write the env file
+#                                       # (exit 3: the server answered off-contract)
 #   scripts/octonomy-harness.sh down    # tear down containers, network, env file
 #   scripts/octonomy-harness.sh logs    # dump container logs
 #   scripts/octonomy-harness.sh env     # print the env file path
@@ -33,6 +34,8 @@
 #     never removes a Go harness running on the same machine
 #   * seed_corpus, which writes the rows the suites and fixture capture read
 #   * status, which scripts/octonomy-dev-server runs to decide whether it may boot
+#   * exit 3 from `up` when the server answered but not as a conforming one would
+#     (contract_fail), which scripts/contract-drift.sh reports as drift
 
 set -eu
 
@@ -159,12 +162,33 @@ DATABASE_URL="postgres://${PG_USER}:${PG_PASSWORD}@${DB}:5432/${PG_DB}"
 log() { printf 'harness: %s\n' "$*" >&2; }
 
 fail() {
+    fail_with 1 "$*"
+}
+
+# The server answered, but not as a conforming one would: a status, a body or a
+# count that contradicts the contract. $1 is the HTTP status received. `up` then
+# exits 3 instead of 1, so a caller booting a release nobody has vetted yet
+# (scripts/contract-drift.sh) can tell the contract moving from the environment
+# failing. Every other caller treats any non-zero exit alike. A status of 000 is
+# curl's "no answer arrived", which is the environment, so it stays a 1.
+contract_fail() {
+    if [ "$1" = "000" ]; then
+        shift
+        fail_with 1 "$*"
+    fi
+    shift
+    fail_with 3 "$*"
+}
+
+fail_with() {
+    _fw_status="$1"
+    shift
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
         printf '::error::harness: %s\n' "$*" >&2
     else
         printf 'harness: ERROR: %s\n' "$*" >&2
     fi
-    exit 1
+    exit "$_fw_status"
 }
 
 # --- Docker plumbing -----------------------------------------------------------
@@ -439,7 +463,7 @@ assert_namespaced_write() {
                 fail "namespaced writes are disabled -- OCTONOMY_NAMESPACE_WRITE_ENABLED did not reach the container"
                 ;;
             *)
-                fail "the namespaced write probe failed with HTTP ${code}"
+                contract_fail "$code" "the namespaced write probe failed with HTTP ${code}"
                 ;;
         esac
     fi
@@ -451,11 +475,11 @@ assert_namespaced_write() {
     # namespaced name.
     case "$payload" in
         *"\"namespace_type\":\"${NAMESPACE_TYPE}\""*) ;;
-        *) fail "the write returned 201 but did not persist namespace_type=${NAMESPACE_TYPE}: ${payload}" ;;
+        *) contract_fail "$code" "the write returned 201 but did not persist namespace_type=${NAMESPACE_TYPE}: ${payload}" ;;
     esac
     case "$payload" in
         *"\"namespace_id\":\"${NAMESPACE_ID}\""*) ;;
-        *) fail "the write returned 201 but did not persist namespace_id=${NAMESPACE_ID}: ${payload}" ;;
+        *) contract_fail "$code" "the write returned 201 but did not persist namespace_id=${NAMESPACE_ID}: ${payload}" ;;
     esac
 
     log "namespaced write confirmed (201, namespace persisted)"
@@ -513,7 +537,7 @@ assert_exact_grant() {
             -H "Content-Type: application/json" \
             -d "{\"application_id\":\"${APPLICATION_ID}\",\"name\":\"Harness Probe ${4}\",\"slug\":\"harness-probe-${4}\"}"
     )" || _eg_code=000
-    [ "$_eg_code" = "201" ] || fail "the ${2} grant could not write in its own namespace (HTTP ${_eg_code}, want 201)"
+    [ "$_eg_code" = "201" ] || contract_fail "$_eg_code" "the ${2} grant could not write in its own namespace (HTTP ${_eg_code}, want 201)"
 
     # Refused, not merely filtered: an exact grant that does not match the
     # request's partition never reaches a queryset (BearerTokenPermission,
@@ -521,7 +545,7 @@ assert_exact_grant() {
     _eg_code="$(
         probe_status GET "${BASE_URL}/api/v2/tags?application_id=${APPLICATION_ID}" "$1" "$3"
     )" || _eg_code=000
-    [ "$_eg_code" = "403" ] || fail "the ${2} grant was not refused in ${3} (HTTP ${_eg_code}, want 403): these tokens are not namespace-isolated, so an isolation suite would be asserting nothing"
+    [ "$_eg_code" = "403" ] || contract_fail "$_eg_code" "the ${2} grant was not refused in ${3} (HTTP ${_eg_code}, want 403): these tokens are not namespace-isolated, so an isolation suite would be asserting nothing"
 }
 
 # --- The seeded corpus ---------------------------------------------------------
@@ -618,10 +642,10 @@ seed_write() {
     _sw_code="${_sw_response%% *}"
     _sw_payload="${_sw_response#* }"
     [ "$_sw_code" = "201" ] ||
-        fail "seeding POST /api/v2/${1} (${_sw_where}) returned HTTP ${_sw_code}, want 201: ${_sw_payload} -- sent: ${3}"
+        contract_fail "$_sw_code" "seeding POST /api/v2/${1} (${_sw_where}) returned HTTP ${_sw_code}, want 201: ${_sw_payload} -- sent: ${3}"
     _sw_id="$(printf '%s\n' "$_sw_payload" | sed -n 's/^{"data":{"id":"\([0-9a-f-]\{36\}\)".*/\1/p')"
     [ -n "$_sw_id" ] ||
-        fail "seeding POST /api/v2/${1} (${_sw_where}) returned 201 without a {\"data\":{\"id\":...}} body: ${_sw_payload}"
+        contract_fail "$_sw_code" "seeding POST /api/v2/${1} (${_sw_where}) returned 201 without a {\"data\":{\"id\":...}} body: ${_sw_payload}"
     printf '%s\n' "$_sw_id"
 }
 
@@ -736,22 +760,22 @@ assert_partition() {
     _ap_response="$(api_request GET "/api/${1}/${3}" "$2" "")"
     _ap_code="${_ap_response%% *}"
     _ap_payload="${_ap_response#* }"
-    [ "$_ap_code" = "200" ] || fail "reading back ${_ap_where} returned HTTP ${_ap_code}: ${_ap_payload}"
+    [ "$_ap_code" = "200" ] || contract_fail "$_ap_code" "reading back ${_ap_where} returned HTTP ${_ap_code}: ${_ap_payload}"
 
     _ap_total="$(printf '%s\n' "$_ap_payload" | sed -n 's/.*"pagination":{[^}]*"count":\([0-9][0-9]*\).*/\1/p')"
     [ "$_ap_total" = "$4" ] ||
-        fail "${_ap_where} reports ${_ap_total:-no} total rows, want ${4}: ${_ap_payload}"
+        contract_fail "$_ap_code" "${_ap_where} reports ${_ap_total:-no} total rows, want ${4}: ${_ap_payload}"
     _ap_rows="$(count_matches "$_ap_payload" "$_ap_row")"
     [ "$_ap_rows" = "$4" ] ||
-        fail "${_ap_where} returned ${_ap_rows} rows on the page, want ${4}: ${_ap_payload}"
+        contract_fail "$_ap_code" "${_ap_where} returned ${_ap_rows} rows on the page, want ${4}: ${_ap_payload}"
     if [ "$1" = "v1" ]; then
         _ap_marked="$(count_matches "$_ap_payload" '"namespace_(type|id)"')"
         [ "$_ap_marked" = "0" ] ||
-            fail "${_ap_where} emitted namespace fields, which /api/v1 must never do: ${_ap_payload}"
+            contract_fail "$_ap_code" "${_ap_where} emitted namespace fields, which /api/v1 must never do: ${_ap_payload}"
     else
         _ap_marked="$(count_matches "$_ap_payload" "$_ap_marker")"
         [ "$_ap_marked" = "$4" ] ||
-            fail "${_ap_where}: ${_ap_marked} of ${4} rows are in the ${2:-global} partition, so it is not what was seeded: ${_ap_payload}"
+            contract_fail "$_ap_code" "${_ap_where}: ${_ap_marked} of ${4} rows are in the ${2:-global} partition, so it is not what was seeded: ${_ap_payload}"
     fi
 }
 

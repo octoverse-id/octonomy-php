@@ -160,7 +160,9 @@ stays a faithful, ergonomic client.
   the vendored specs and the committed corpus, weekly (`contract-drift.yml`), and opens or updates one
   `contract-drift` issue per baseline. It captures into a temporary directory, never into
   `resources/fixtures`, and its token cannot write contents. Drift (exit 1: a green run and an issue)
-  and could-not-compare (exit 2: a red run, no issue) never merge. A change to it comes with a case in
+  and could-not-compare (exit 2: a red run, no issue) never merge, so the harness and
+  `capture-fixtures.php` exit 3 only when the server's own answer is off contract, and 1 for anything
+  else (Docker, the network, their own bugs). A change to it comes with a case in
   `scripts/contract-drift-test.sh` that asserts the report text, not only the exit status.
 - Cover success paths, the `{data, pagination}` list envelope, and error→exception mapping
   (404 → `NotFoundException`, 409 → `ConflictException`, 400 → `ValidationException`).

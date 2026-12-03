@@ -397,10 +397,12 @@ final class ContractDrift
         $before = self::fixtureFiles("{$baselineDir}/fixtures", 'the baseline corpus');
         $error = "{$upstreamDir}/capture-error.txt";
         if (is_file($error)) {
-            $lines = array_slice(preg_split('/\R/', trim(self::read($error))) ?: [], -40);
+            $lines = array_slice(preg_split('/\R/', trim(self::stable(self::read($error)))) ?: [], -40);
 
-            return ['The re-capture stopped, so no fixture was compared. `scripts/capture-fixtures.php` stops on any '
-                . "status a conforming server would not return, so this is usually the contract moving:\n\n"
+            return ['The re-capture stopped, so no fixture was compared. The harness and the capture stop this way '
+                . 'only when the server answered something a conforming server would not (a status, a body, an '
+                . 'envelope or a count), so it is the contract moving. Ids, request ids and timestamps are replaced, '
+                . "so the same failure reads the same every week:\n\n"
                 . "  ```text\n  " . implode("\n  ", $lines) . "\n  ```"];
         }
         $after = self::fixtureFiles("{$upstreamDir}/fixtures", 'the re-capture');
@@ -455,6 +457,27 @@ final class ContractDrift
             throw new CannotCompare("{$label} at {$dir} holds no fixtures");
         }
         ksort($files);
+
+        // The manifest must describe exactly these files. A corpus that disagrees with its own
+        // manifest is not one a finding can be read from: a lost file would read as a server change.
+        $manifest = self::decode(self::read("{$dir}/manifest.json"), "{$dir}/manifest.json");
+        $listed = $manifest instanceof \stdClass ? $manifest->fixtures ?? null : null;
+        if (!$listed instanceof \stdClass) {
+            throw new CannotCompare("{$label}'s manifest.json at {$dir} lists no fixtures");
+        }
+        $recorded = get_object_vars($listed);
+        $problems = [];
+        foreach ($files as $relative => $path) {
+            if (($recorded[$relative] ?? null) !== 'sha256:' . hash('sha256', self::read($path))) {
+                $problems[] = "{$relative} does not hash to its manifest entry";
+            }
+        }
+        foreach (array_keys(array_diff_key($recorded, $files)) as $relative) {
+            $problems[] = "{$relative} is in the manifest but not on disk";
+        }
+        if ($problems !== []) {
+            throw new CannotCompare("{$label}'s manifest.json at {$dir} does not match its files: " . implode('; ', array_slice($problems, 0, 5)));
+        }
 
         return $files;
     }
@@ -659,6 +682,26 @@ final class ContractDrift
         }
 
         return self::code($encoded);
+    }
+
+    /**
+     * A stopped capture's message without what changes from run to run, so an unchanged failure
+     * gives an unchanged report and adds nothing to the open issue. Tokens are already redacted by
+     * scripts/contract-drift.sh; this removes any left, too.
+     */
+    private static function stable(string $text): string
+    {
+        return (string) preg_replace(
+            [
+                '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/',
+                '/req_[0-9a-f]{32}/',
+                '/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/',
+                '#https?://(?:127\.0\.0\.1|localhost):\d+#',
+                '/octo_[A-Za-z0-9_-]+/',
+            ],
+            ['<uuid>', 'req_<id>', '<timestamp>', '<harness>', '[redacted]'],
+            $text,
+        );
     }
 
     /** Inline code that a backtick inside cannot end early. */

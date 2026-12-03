@@ -50,7 +50,16 @@ declare(strict_types=1);
  * is random, so a read that ties would reorder between runs).
  */
 
-final class CaptureFailed extends \RuntimeException {}
+class CaptureFailed extends \RuntimeException {}
+
+/**
+ * The server answered, but not as a conforming one would: a status, a body or a
+ * shape the contract does not allow. Exit 3 instead of 1, so scripts/contract-drift.sh,
+ * which captures from a release nobody has vetted yet, can report it as drift
+ * while a capture that failed for any other reason (no answer, a write that
+ * failed) stays a failed run. `make fixtures` treats both alike.
+ */
+final class ContractMoved extends CaptureFailed {}
 
 final class FixtureCapture
 {
@@ -113,7 +122,7 @@ final class FixtureCapture
         } catch (CaptureFailed $e) {
             fwrite(STDERR, 'capture-fixtures: ' . $e->getMessage() . "\n");
 
-            return 1;
+            return $e instanceof ContractMoved ? 3 : 1;
         }
 
         return 0;
@@ -493,16 +502,9 @@ final class FixtureCapture
 
         $label = "{$method} {$target}" . ($name === null ? '' : " ({$this->version}/{$name})");
         if ($status !== $expect) {
-            throw new CaptureFailed("{$label} returned HTTP {$status}, want {$expect}: {$raw}");
+            throw new ContractMoved("{$label} returned HTTP {$status}, want {$expect}: {$raw}");
         }
-        $decoded = null;
-        if ($raw !== '') {
-            try {
-                $decoded = json_decode($raw, false, 512, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
-            } catch (\JsonException $e) {
-                throw new CaptureFailed("{$label} returned a body that is not JSON ({$e->getMessage()}): {$raw}");
-            }
-        }
+        $decoded = $raw === '' ? null : self::decode($raw, $label);
 
         if ($name !== null) {
             $kept = [];
@@ -552,15 +554,11 @@ final class FixtureCapture
             }
             if (time() >= $deadline) {
                 $after = $within > 0 ? " after {$within}s" : '';
-                throw new CaptureFailed("GET {$target} ({$name}) returned HTTP {$status}{$after}, want {$expect}: {$raw}");
+                throw new ContractMoved("GET {$target} ({$name}) returned HTTP {$status}{$after}, want {$expect}: {$raw}");
             }
             sleep(2);
         }
-        try {
-            $decoded = json_decode($raw, false, 512, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
-        } catch (\JsonException $e) {
-            throw new CaptureFailed("GET {$target} ({$name}) returned a body that is not JSON ({$e->getMessage()}): {$raw}");
-        }
+        $decoded = self::decode($raw, "GET {$target} ({$name})");
 
         $kept = [];
         foreach (['Content-Type', 'X-Request-ID'] as $header) {
@@ -648,7 +646,7 @@ final class FixtureCapture
     {
         $id = $body instanceof \stdClass && $body->data instanceof \stdClass ? ($body->data->id ?? null) : null;
         if (!is_string($id)) {
-            throw new CaptureFailed('expected a {"data":{"id":...}} body, got ' . self::encode($body));
+            throw new ContractMoved('expected a {"data":{"id":...}} body, got ' . self::encode($body));
         }
 
         return $id;
@@ -665,7 +663,7 @@ final class FixtureCapture
                 return $row->id;
             }
         }
-        throw new CaptureFailed("the seeded corpus has no {$slug} row in {$this->version}: " . self::encode($body));
+        throw new ContractMoved("the seeded corpus has no {$slug} row in {$this->version}: " . self::encode($body));
     }
 
     // --- Normalization and output ----------------------------------------------------
@@ -814,7 +812,7 @@ final class FixtureCapture
     private static function instant(string $timestamp): string
     {
         if (!str_ends_with($timestamp, 'Z') && !str_ends_with($timestamp, '+00:00')) {
-            throw new CaptureFailed("timestamp {$timestamp} is not UTC");
+            throw new ContractMoved("timestamp {$timestamp} is not UTC");
         }
 
         return (new \DateTimeImmutable($timestamp))->format('Y-m-d\TH:i:s.u');
@@ -860,6 +858,28 @@ final class FixtureCapture
         }
 
         return $value;
+    }
+
+    /**
+     * A response body, objects kept as objects. An integer beyond PHP_INT_MAX
+     * would come back a float, losing digits, or with JSON_BIGINT_AS_STRING a
+     * string, which a fixture would then record as a string the server never
+     * sent. Neither is the wire, so such a body is refused: no field in the
+     * contract holds one, and the SDK could not hold it as an integer either.
+     */
+    private static function decode(string $raw, string $label): mixed
+    {
+        try {
+            $decoded = json_decode($raw, false, 512, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+            $lossy = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw new ContractMoved("{$label} returned a body that is not JSON ({$e->getMessage()}): {$raw}");
+        }
+        if (self::encode($decoded) !== self::encode($lossy)) {
+            throw new ContractMoved("{$label} returned an integer beyond PHP_INT_MAX, which a fixture cannot keep as a number: {$raw}");
+        }
+
+        return $decoded;
     }
 
     private static function encode(mixed $value, bool $pretty = false): string
