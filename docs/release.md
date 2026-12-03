@@ -69,19 +69,26 @@ mode, which fails if `CHANGELOG.md` has no release heading. All must pass.
    telemetry, so this is how the project learns how adoption is going.
    [development.md](https://github.com/octoverse-id/octonomy-php/blob/main/docs/development.md#dx-targets)
    on `main` defines each DX target and how to measure it. Post the results as a comment on the
-   release PR, headed `DX check v<version>`:
-   - **Packagist installs** since the previous release: `downloads.total` from
-     `curl -fsS https://packagist.org/packages/octoverse-id/octonomy-php.json | jq .package.downloads`,
+   release PR, headed `DX check v<version>`.
+
+   "The previous release" below is the previous release of either line, since Packagist counts the
+   package as a whole and the issues are the repository's. The first release has none: its check
+   records the totals as the baseline, and the issues opened since the repository was created.
+   - **Packagist installs:** `downloads.total` from
+     `curl -fsS https://packagist.org/packages/octoverse-id/octonomy-php.json | jq .package.downloads.total`,
      and its difference from the previous DX check's total.
    - **GitHub traffic and referrers:** `gh api repos/octoverse-id/octonomy-php/traffic/views`, then
      the same for `traffic/clones` and `traffic/popular/referrers`. GitHub keeps 14 days only, so
      say how much of the time since the previous release they cover.
-   - **Recurring themes** in the issues opened since the previous release
-     (`gh issue list --state all --search "created:>=<previous release date>"`), and in Discussions
-     once they are enabled.
-   - **Warm TTHW**, re-timed against the protocol, with the operating system it ran on. For a 1.x
-     release, require `octoverse-id/octonomy-php:^1.0`.
-   - **Every other target**, met or missed, with its number.
+   - **Recurring themes** in the issues opened since the previous release was published, and in
+     Discussions once they are enabled. Read the issues with
+     `gh issue list --state all --limit 1000 --search "created:>=<published>"`, where `<published>`
+     is `gh release view v<previous> --json publishedAt -q .publishedAt`. A full timestamp gives two
+     releases on one day separate windows.
+   - **Warm TTHW**, timed with the protocol for this exact version (`VERSION=<version>`), with the
+     operating system it ran on.
+   - **Every target with a value**, met or missed, with its number. Record a cold TTHW too when one
+     was timed. It has no value to meet, so it is never met or missed.
 
    A missed target is not a reason to hold the release. It becomes an issue labelled `dx`.
 9. Close the milestone/issue and delete the release branch.

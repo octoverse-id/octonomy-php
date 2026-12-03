@@ -365,57 +365,94 @@ against numbers rather than an opinion. They are targets, not claims. The releas
 | Target | Value | Measured as |
 | --- | --- | --- |
 | Time to hello world (TTHW), warm | under 2 minutes | [the protocol below](#timing-the-first-call), with both images already pulled |
-| TTHW, cold | recorded, not targeted | the same protocol with neither image present. Pulling them dominates, and depends on the connection |
+| TTHW, cold | recorded, never judged | the same protocol with neither image present, whenever a machine is in that state anyway. Pulling the images dominates, and depends on the connection |
 | Steps to a first call | 2 | the commands a reader types in an empty directory with Docker running: `composer require octoverse-id/octonomy-php`, then `vendor/bin/octonomy-dev-server run examples/quickstart.php`, with no file to write and no variable to set |
 | Error messages with a fix | 10 of 10 | [the ten failures below](#the-ten-failures), each triggered once: a message counts when it carries a `Fix:` sentence, as `Internal\ErrorMessage`'s formula requires |
 | Runnable examples | 9 of 9 | every `examples/*.php` exits 0 twice in a row against one dev server, as CI's `dev-server` job runs them |
-| Resource group coverage | 8 of 8 | each group has an SDK method for every operation the vendored `openapi-v2.yaml` gives it, mapped in [`api.md`](api.md), and an example of its own. The groups are vocabularies, tags, tag aliases, tag resolution, tag assignments, resource tags and audit logs, which hold the spec's 27 operations, and the two health probes |
-| Discovery: the server's README links this SDK | yes | the `README.md` on `octoverse-id/octonomy`'s default branch names `octoverse-id/octonomy-php` ([#12](https://github.com/octoverse-id/octonomy-php/issues/12)) |
+| Resource group coverage | 8 of 8 | [the eight groups below](#resource-groups), each with an SDK method for every operation listed for it, as [`api.md`](api.md) maps them, and its example |
+| Discovery: the server's README links this SDK | yes | the `README.md` on `octoverse-id/octonomy`'s default branch links `https://github.com/octoverse-id/octonomy-php` ([#12](https://github.com/octoverse-id/octonomy-php/issues/12)) |
 | Discovery: repository topics and homepage | yes | `gh repo view octoverse-id/octonomy-php --json repositoryTopics,homepageUrl` shows at least one topic and a homepage (#12) |
 | Platform | macOS, Linux and WSL | the README says so where a reader installs, and says that Windows without WSL is not supported |
 
 No telemetry ships in the client, so none of these comes from users' machines. An SDK that phones home
 is a reason not to adopt it, and opt-in telemetry in a server-side library reports almost nothing.
-`src/` sends one kind of request: the caller's, through the caller's PSR-18 client, to the
-`base_url` the caller configured. The measurements are external and periodic instead.
+`src/` makes only the requests its caller calls it for, each to the `base_url` the caller configured,
+through the HTTP client it was given or the one it built. The one it builds follows a redirect the
+server answers with, as Guzzle does by default. The measurements are external and periodic instead.
 
 ### Timing the first call
 
 The clock starts at `composer require` in an empty directory and stops when the quickstart prints its
 first tag. **Warm** means the Postgres and Octonomy images the dev server pins are already pulled;
 **cold** means neither is. Nothing else differs between them: Composer's cache is left as it is.
-Before starting, no dev server may be running on the Docker daemon, so that `run` boots one: run
-`vendor/bin/octonomy-dev-server down` in the project that booted it.
+
+The run boots a dev server of its own, under its own name and on a port of its own (pick a free one),
+so it never reuses a running server, and its teardown never touches another project's. `VERSION` is
+the exact version measured: the release under check, such as `2.0.0` or `1.0.1`, or before the first
+release `dev-main` (2.x) or `dev-support/php7.4` (1.x). Run it as a script, with `bash tthw.sh`:
+pasted into an interactive shell, `set -e` would close the shell on a failure.
 
 ```bash
-mkdir tthw && cd tthw
+set -euo pipefail
+VERSION=2.0.0
+export OCTONOMY_HARNESS_PREFIX=octonomy-tthw OCTONOMY_HARNESS_PORT=8090
+mkdir tthw && cd tthw     # refuses a directory that already exists
+trap 'vendor/bin/octonomy-dev-server down >/dev/null 2>&1 || true' EXIT
 start=$(date +%s)
-composer require --no-interaction --quiet octoverse-id/octonomy-php   # or :^1.0 to time the 1.x line
+composer require --no-interaction --quiet "octoverse-id/octonomy-php:$VERSION"
 vendor/bin/octonomy-dev-server run examples/quickstart.php | {
-  IFS= read -r first; echo "TTHW $(( $(date +%s) - start ))s: $first"; cat >/dev/null
+  IFS= read -r first
+  echo $(( $(date +%s) - start )) > elapsed
+  cat >/dev/null
+  case $first in
+    "merchant:acme "*"-> tag 'featured' created") ;;
+    *) echo "not a sample: the quickstart printed: $first" >&2; exit 1 ;;
+  esac
 }
-vendor/bin/octonomy-dev-server down
+echo "TTHW $(cat elapsed)s for octoverse-id/octonomy-php:$VERSION"
 ```
 
-Record the result with the operating system it ran on (macOS, Linux or WSL) and whether it was warm
-or cold.
+A run that fails anywhere, or whose quickstart does not start with a new tag, prints no TTHW. Record
+each sample with the version, the operating system it ran on (macOS, Linux or WSL), and whether it
+was warm or cold.
 
 ### The ten failures
 
 These are the ten failures whose messages, before
-[#17](https://github.com/octoverse-id/octonomy-php/issues/17), stated the problem and no fix. Each is
-triggered once with an otherwise valid client:
+[#17](https://github.com/octoverse-id/octonomy-php/issues/17), stated the problem and no fix. Each one
+starts from a valid configuration (`base_url`, `token` and `tenant_id`) and changes one thing. The first
+seven fail in `new Client(...)`. The last three fail in `$client->tags()->list()`:
 
 1. no `token`
 2. no `base_url`
 3. no `tenant_id`
-4. a `base_url` that is not an absolute URL, such as `octonomy.example.com`
-5. an `http_client` that is not a PSR-18 client
-6. a string option given another type, such as a `user_agent` of `42`
-7. a number option given another type, such as a `timeout` of `'soon'`
-8. an HTTP client that fails to send, such as a `base_url` of `http://127.0.0.1:1`
-9. a 2xx answer whose body is not JSON
-10. a non-2xx answer, replayed from a capture in `resources/fixtures/v2/errors/`
+4. a `base_url` that is not an absolute URL: `octonomy.example.com`
+5. an `http_client` that is not a PSR-18 client: a `\stdClass`
+6. a string option given another type: a `user_agent` of `42`
+7. a number option given another type: a `timeout` of `'soon'`
+8. an HTTP client that cannot reach the server: a `base_url` of `http://octonomy.invalid`, a name that
+   never resolves ([RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.4))
+9. a 2xx answer whose body is not JSON: an `http_client` that answers `200` with
+   `Content-Type: text/html` and an HTML body
+10. a non-2xx answer: an `http_client` that answers with the response captured in
+    `resources/fixtures/v2/errors/forbidden.json`
+
+### Resource groups
+
+The vendored `openapi-v2.yaml` has 27 operations under `/api/v2`. Each one falls in exactly one of the
+first seven groups, by the first segment of its path. The health probes, outside `/api`, are the
+eighth:
+
+| Group | Operations | Example |
+| --- | --- | --- |
+| Vocabularies | the five on `/vocabularies` and `/vocabularies/{id}` | [`vocabularies.php`](../examples/vocabularies.php) |
+| Tags | the five on `/tags` and `/tags/{id}`, and `GET` on `/tags/{id}/aliases`, `/tags/{id}/resources` and `/tags/{id}/audit-logs` | [`tags.php`](../examples/tags.php) |
+| Tag aliases | the five on `/tag-aliases` and `/tag-aliases/{id}` | [`aliases.php`](../examples/aliases.php) |
+| Tag resolution | `GET /tag-resolution` | [`resolution.php`](../examples/resolution.php) |
+| Tag assignments | `POST` and `DELETE` on `/tag-assignments`, and `POST` on `/tag-assignments/bulk-assign` and `/tag-assignments/bulk-remove` | [`assignments.php`](../examples/assignments.php) |
+| Resource tags | `GET` and `POST` on `/resources/{type}/{id}/tags`, and `GET` on `/resources/{type}/{id}/audit-logs` | [`resource-tags.php`](../examples/resource-tags.php) |
+| Audit logs | `GET /audit-logs` | [`audit-logs.php`](../examples/audit-logs.php) |
+| Health | `GET /health/live` and `GET /health/ready` | [`health.php`](../examples/health.php) |
 
 ## Keeping the contract current
 
