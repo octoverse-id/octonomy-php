@@ -1,0 +1,115 @@
+name: Contract drift
+
+# Has the newest stable Octonomy release moved away from the contract this SDK is written against?
+# (#31) scripts/contract-drift.sh resolves that release to a commit and an image digest, compares
+# both specs at the commit with the vendored ones, re-captures the fixtures against the image, and
+# compares those with the committed corpus. docs/development.md#the-contract-drift-gate has the rest.
+#
+# OWNER: the .github/CODEOWNERS owner. An unowned scheduled job is one people learn to ignore, so
+# this line is part of the job. GitHub mails a failed scheduled run to whoever last changed this
+# file; if that stops being the owner, change both together.
+#
+# TWO OUTCOMES, kept apart:
+#   drift              the run is green, and an issue labelled contract-drift says what moved. There
+#                      is one open issue per baseline: a different report becomes a comment on it, and
+#                      the same report adds nothing, so an unchanged release stays quiet weekly.
+#   could not compare  the run is red and opens nothing: a fetch, the harness, or the gate's own
+#                      tests failed. That is this job's fault, not the server's.
+# So a red run always means the gate needs attention, and is never drift.
+#
+# NOT ON pull_request. It reaches into another repository and a container registry, and a job that
+# goes red because either had a bad minute must never stand between a correct change and its merge.
+# The half that a pull request can trust, the gate's own tests, runs in ci.yml.
+#
+# THE BASELINE NEVER ADVANCES HERE. The token reads contents and writes issues, nothing more: moving
+# the specs, the harness pin and the corpus is a reviewed PR that also names the tag in
+# docs/versioning.md.
+#
+# The 60-day rule: GitHub disables scheduled workflows in a repository with no activity for 60
+# days, without a word, so a green Actions tab is no proof that this ran. workflow_dispatch is here
+# for that, to re-run against one tag, and for a synthetic dry run of the issue path.
+
+on:
+  schedule:
+    # Mondays, 05:41 UTC. Off the hour on purpose: the top of the hour is the scheduler's busiest
+    # slot and the one most likely to be delayed or dropped.
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "A server release (vX.Y.Z) to check instead of the newest stable one"
+        required: false
+        default: ""
+      synthetic:
+        description: "Add a synthetic change, to prove the report and the issue path end to end"
+        type: choice
+        options: [none, spec, fixture]
+        default: none
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contract-drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: contract drift
+    runs-on: ubuntu-latest
+    # The harness boot and the capture take a few minutes; thirty means something hung.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+
+      # The gate and the capture are plain PHP scripts with no Composer dependencies.
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: none
+
+      # Before trusting the answer, prove the gate can still give a dirty one: these feed modified
+      # copies and assert each finding. `run` also checks a synthetic change against this week's
+      # real inputs before it reports.
+      - name: Prove the gate can still fail
+        run: scripts/contract-drift-test.sh
+
+      # The inputs go through env, never into the script text, and the script checks both. On a
+      # schedule they are empty: the newest stable release, and no synthetic change.
+      - name: Compare the newest stable release with the baseline
+        id: drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OCTONOMY_DRIFT_TAG: ${{ inputs.tag }}
+          OCTONOMY_DRIFT_SYNTHETIC: ${{ inputs.synthetic }}
+        run: |
+          status=0
+          scripts/contract-drift.sh run "$RUNNER_TEMP/drift" || status=$?
+          if [ -f "$RUNNER_TEMP/drift/report.md" ]; then
+            cat "$RUNNER_TEMP/drift/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          [ "$status" -le 1 ]
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: contract-drift-report
+          path: |
+            ${{ runner.temp }}/drift/report.md
+            ${{ runner.temp }}/drift/canary.md
+            ${{ runner.temp }}/drift/capture.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Open or update the drift issue
+        if: steps.drift.outputs.status == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/contract-drift.sh report-issue "$RUNNER_TEMP/drift/report.md"

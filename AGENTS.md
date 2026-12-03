@@ -155,6 +155,13 @@ stays a faithful, ergonomic client.
   fails on any difference. A refresh is its own reviewed PR, never automatic. Moving the harness
   image pin requires re-capturing, and re-vendoring both OpenAPI specs from that release, in the same
   PR.
+- **The contract drift gate (#31) reports and never advances the baseline.** `scripts/contract-drift.sh`
+  compares the newest stable server release's specs, and a fixture capture against its image, with
+  the vendored specs and the committed corpus, weekly (`contract-drift.yml`), and opens or updates one
+  `contract-drift` issue per baseline. It captures into a temporary directory, never into
+  `resources/fixtures`, and its token cannot write contents. Drift (exit 1: a green run and an issue)
+  and could-not-compare (exit 2: a red run, no issue) never merge. A change to it comes with a case in
+  `scripts/contract-drift-test.sh` that asserts the report text, not only the exit status.
 - Cover success paths, the `{data, pagination}` list envelope, and error→exception mapping
   (404 → `NotFoundException`, 409 → `ConflictException`, 400 → `ValidationException`).
 - Use PHPUnit attributes, not doc-comment annotations. `#[DataProvider]` is the only one the 7.4

@@ -38,6 +38,11 @@ jobs:
           PHP_CS_FIXER_IGNORE_ENV: "1"
       - name: Static analysis (phpstan)
         run: vendor/bin/phpstan analyse --no-progress --memory-limit=512M
+      # The contract drift gate (#31) runs weekly in contract-drift.yml, against another repository
+      # and a registry, so it is never a pull request's check. Its own tests are offline, and here
+      # a change that breaks the gate fails before the next scheduled run would quietly pass.
+      - name: Contract drift gate's tests
+        run: scripts/contract-drift-test.sh
       # The opt-in Rector rule (#33) as a project runs it: the SDK from this checkout and the newest
       # Rector 2 go into a copy of rector/tests/project, whose rector-octonomy.php is the configuration
       # docs/upgrading-1-to-2.md shows. Here the models are natively readonly; the php74 job runs the

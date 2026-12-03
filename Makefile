@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help install test coverage cs cs-fix stan check version-check release-check \
-	release-line-guard release-line-guard-test \
+	release-line-guard release-line-guard-test contract-drift contract-drift-test \
 	harness-up harness-down harness-logs test-integration fixtures php74 rector-rule
 
 help: ## List available targets
@@ -27,7 +27,7 @@ cs-fix: ## Apply coding style fixes
 stan: ## Run static analysis
 	vendor/bin/phpstan analyse --memory-limit=512M
 
-check: cs stan test release-line-guard release-line-guard-test ## Fast pre-push gate (style, static analysis, tests, release-line guard)
+check: cs stan test release-line-guard release-line-guard-test contract-drift-test ## Fast pre-push gate (style, static analysis, tests, release-line guard, drift gate tests)
 
 # The integration harness: scripts/octonomy-harness.sh boots a real Octonomy (Postgres plus the
 # digest-pinned GHCR image), seeds a global and namespaced corpus, and writes its credentials to
@@ -67,6 +67,23 @@ fixtures: ## Re-capture the response fixtures from a fresh harness (replaces a r
 	case "$$env_file" in /*) ;; *) env_file="./$$env_file" ;; esac; \
 	set -a; . "$$env_file"; set +a; \
 	php scripts/capture-fixtures.php
+
+# The contract drift gate (#31): the newest stable server release, its specs and a fixture capture
+# against its image, compared with the vendored baseline. It prints the report and exits 0 when
+# nothing moved, 1 on drift, 2 when it could not compare. It boots its own harness under the
+# octonomy-php-drift prefix, so yours keeps running (set OCTONOMY_HARNESS_PORT if 8000 is taken), and
+# writes nothing into the repository: the baseline moves only in a reviewed PR. Needs Docker, curl,
+# PHP and an authenticated gh. OCTONOMY_DRIFT_TAG=vX.Y.Z checks that release instead. CI runs it
+# weekly (contract-drift.yml) and opens an issue on drift; see docs/development.md.
+contract-drift: ## Compare the newest stable server release with the vendored baseline (needs Docker, gh)
+	@set -e; \
+	work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; \
+	status=0; scripts/contract-drift.sh run "$$work" || status=$$?; \
+	if [ -f "$$work/report.md" ]; then cat "$$work/report.md"; fi; \
+	exit $$status
+
+contract-drift-test: ## Run the drift gate's own tests (offline)
+	@scripts/contract-drift-test.sh
 
 # The PHP 7.4 line (epic #4). scripts/php74-downgrade.sh writes the Rector-downgraded tree into a
 # temp dir, and scripts/php74-check.sh proves it on a real PHP 7.4 in Docker: lint, @PSR12, PHPStan at

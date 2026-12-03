@@ -20,10 +20,12 @@ make cs-fix    # apply style fixes
 make stan      # phpstan analyse (level in phpstan.neon.dist)
 make test      # phpunit
 make coverage  # phpunit --coverage-text (needs Xdebug or PCOV)
-make check     # cs + stan + test + the release-line guard and its tests (fast pre-push gate)
+make check     # cs + stan + test + the release-line guard and its tests + the drift gate's tests
+               # (fast pre-push gate)
 make version-check       # Client::VERSION against the latest CHANGELOG.md release heading
 make release-line-guard  # this tree against its release line (docs/release.md)
 make rector-rule    # the opt-in Rector rule against its fixture project (needs network)
+make contract-drift # the newest stable server release against the vendored baseline (needs Docker, gh)
 make release-check  # the full pre-release gate
 ```
 
@@ -374,3 +376,70 @@ harness pin, if the specs name different commits, if `versioning.md` does not na
 divergence note loses an item, or if shipped PHP (`src/`, `examples/`) names a spec. Those checks read
 only this repository. `Integration\VendoredSpecMatchesServerTest` is the independent one: it compares
 each body with what the pinned server serves at `/api/v1/schema/` and `/api/v2/schema/`.
+
+Every one of those checks compares the repository with itself or with the pinned server, so none of
+them can notice the server moving on. The drift gate below does, and its issue is usually how a
+refresh starts.
+
+## The contract drift gate
+
+```bash
+make contract-drift                           # the newest stable release
+OCTONOMY_DRIFT_TAG=v3.2.1 make contract-drift # one release, the same report every time
+make contract-drift-test                      # the gate's own tests (offline; part of make check)
+```
+
+Nothing in this repository noticed the server move from `1.0.0` to `3.1.0` and make `/api/v2`
+primary, because nothing could (#31). `scripts/contract-drift.sh` resolves the newest stable release
+of `octoverse-id/octonomy` (published, not a prerelease, tagged exactly `vX.Y.Z`, newest by version)
+to its commit and its image digest, and then compares two things with the baseline:
+
+- **Both specs**, fetched at that commit, against the vendored ones, structurally: paths and
+  operations, parameters (keyed by `in` and name, so a reordered list is not a change), response
+  statuses, request bodies, and component schemas property by property. Anything else that differs,
+  `info.version` included, is reported too, and so is a file whose bytes changed but parse the same.
+- **The fixtures**, re-captured by `scripts/capture-fixtures.php` against that image in a harness of
+  its own (prefix `octonomy-php-drift`) and written to a temporary directory, against
+  `resources/fixtures`, file by file and value by value. Neither spec models either response
+  envelope, so a schema diff cannot see a runtime body change; this half can. A capture that stops is
+  reported as a finding, since the capture stops on any status a conforming server would not return.
+
+A newer release is not drift by itself; what it changed is. One that changed only its version is
+reported as such, so the baseline can move as a pin move. A baseline tag that now resolves to another
+commit or image, or a newest release older than the baseline, is drift.
+
+The specs are read as JSON converted by the release image's own PyYAML, the library that wrote them,
+offline (`--network none`): PHP has no YAML reader, and the image is pulled for the capture anyway.
+`scripts/contract-drift.php` does the comparing and writes the report; it reads plain files, which
+is what lets `scripts/contract-drift-test.sh` prove each finding with a modified copy.
+
+**The canary.** Before a run reports, it adds a synthetic path to a copy of the release's v2 spec and a
+synthetic field to one of its fixtures, and requires the comparison to name both. A gate that quietly
+stopped reading half its input would otherwise stay green every week, indistinguishable from one that
+works.
+
+**In CI** (`contract-drift.yml`) it runs every Monday and on demand. Its outcomes stay apart:
+
+| Outcome | Exit | The run | What else |
+| --- | --- | --- | --- |
+| No drift | 0 | green | the report in the job summary |
+| Drift | 1 | green | an issue labelled `contract-drift`, titled for the baseline |
+| Could not compare | 2 | red | nothing: a fetch, the harness, or the gate itself failed |
+
+There is one open issue per baseline. A run whose report differs from every report on it (a newer
+release, another finding) adds a comment, and a run with the same report adds nothing. Close the issue
+in the PR that moves the baseline. The job's token can write issues and read contents, nothing more.
+
+A manual run takes a `tag` to check instead of the newest, and a `synthetic` change (`spec` or
+`fixture`) that proves the report and the issue path end to end; that issue is titled `[synthetic]`
+and says what it added. GitHub disables a scheduled workflow after 60 days without repository
+activity, so a quiet Actions tab is no proof that the gate ran.
+
+**The baseline never moves on its own.** Nothing in the gate writes into the repository. Move it in a
+reviewed PR that re-vendors both specs ([above](#keeping-the-contract-current)), moves the harness
+pin, re-captures with `make fixtures`, and names the tag in [versioning.md](versioning.md), with any
+change the SDK has to follow in that PR or ahead of it.
+
+`make contract-drift` runs the same script locally and prints the report. It needs Docker (with
+buildx), curl, PHP and an authenticated `gh`, and leaves a harness you have running alone; set
+`OCTONOMY_HARNESS_PORT` if port 8000 is taken.

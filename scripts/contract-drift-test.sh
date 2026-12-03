@@ -1,0 +1,391 @@
+#!/bin/sh
+# Tests for the contract drift gate: scripts/contract-drift.php's comparison and report, and
+# scripts/contract-drift.sh's synthetic changes and issue path. Offline: no network, no Docker.
+#
+# The gate is green most weeks by design, so a gate that broke quietly would look exactly like one
+# that works. Each case here feeds a deliberately modified copy and asserts both the exit status and
+# that the report names what moved: the status alone would pass a gate that found drift for the
+# wrong reason. The scheduled job runs this before it trusts a clean answer, and `make check` runs
+# it on every change.
+#
+# Usage: scripts/contract-drift-test.sh   (or `make contract-drift-test`)
+#
+# POSIX sh, plus php and jq, and mktemp.
+
+set -eu
+
+SCRIPTS=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(dirname "$SCRIPTS")
+ENGINE="$SCRIPTS/contract-drift.php"
+GATE="$SCRIPTS/contract-drift.sh"
+test -x "$GATE" || { echo "not executable: $GATE"; exit 1; }
+
+# Messages come out in their plain form, not as GitHub annotations, wherever this runs.
+unset GITHUB_ACTIONS
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/contract-drift-test-XXXXXX")
+trap 'rm -rf "$WORK"' EXIT INT TERM
+
+passed=0
+failed=0
+
+# check <description> <expected-rc> <expected-substring|-> <command...>
+check() {
+    desc=$1
+    want_rc=$2
+    want_text=$3
+    shift 3
+    out=$("$@" 2>&1) && rc=0 || rc=$?
+    if [ "$rc" != "$want_rc" ]; then
+        printf 'FAIL  %s\n      expected rc=%s, got rc=%s\n' "$desc" "$want_rc" "$rc"
+        printf '%s\n' "$out" | sed 's/^/        /'
+        failed=$((failed + 1))
+        return 0
+    fi
+    if [ "$want_text" != "-" ]; then
+        case "$out" in
+            *"$want_text"*) ;;
+            *)
+                printf 'FAIL  %s\n      rc=%s as expected, but the output never says %s\n' "$desc" "$rc" "\"$want_text\""
+                printf '%s\n' "$out" | sed 's/^/        /'
+                failed=$((failed + 1))
+                return 0
+                ;;
+        esac
+    fi
+    printf 'ok    %s\n' "$desc"
+    passed=$((passed + 1))
+}
+
+# refute <description> <unexpected-substring> <command...>: the command's output must not say it.
+refute() {
+    desc=$1
+    unwanted=$2
+    shift 2
+    out=$("$@" 2>&1) || true
+    case "$out" in
+        *"$unwanted"*)
+            printf 'FAIL  %s\n      the output says %s\n' "$desc" "\"$unwanted\""
+            printf '%s\n' "$out" | sed 's/^/        /'
+            failed=$((failed + 1))
+            ;;
+        *)
+            printf 'ok    %s\n' "$desc"
+            passed=$((passed + 1))
+            ;;
+    esac
+}
+
+# edit <json-file> <php statements on $d>: decode with objects kept as objects, run, write back.
+edit() {
+    php -r '
+        $file = $argv[1];
+        $d = json_decode((string) file_get_contents($file), false, 512, JSON_THROW_ON_ERROR);
+        eval($argv[2]);
+        file_put_contents($file, json_encode($d, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION) . "\n");
+    ' "$1" "$2"
+}
+
+# side <dir>: one side of a comparison, the same on both until a case edits it. Small, but shaped
+# like the real thing: a parameters list, a numeric status key, a request body, component schemas,
+# and fixtures holding an object, an empty object, a list and a status.
+side() {
+    rm -rf "$1"
+    mkdir -p "$1/fixtures/v2/tags" "$1/fixtures/v1/tags"
+    printf '%s\n' '{"tag":"v3.2.1","commit":"00edbb9227ad67a55bdaca5bee008f273565293a","image":"ghcr.io/octoverse-id/octonomy:3.2.1@sha256:776dca5f1a5a71e7eee4b389ade7b6c53e4db46bc5f9713384463853a281f137"}' >"$1/source.json"
+    for spec in openapi openapi-v2; do
+        printf 'openapi: 3.0.3\n' >"$1/$spec.yaml"
+        cat >"$1/$spec.json" <<'JSON'
+{
+ "openapi": "3.0.3",
+ "info": {"title": "Octonomy API", "version": "3.2.1"},
+ "paths": {
+  "/api/v2/tags/": {
+   "get": {
+    "operationId": "tags_list",
+    "parameters": [
+     {"in": "query", "name": "limit", "schema": {"type": "integer", "maximum": 200}},
+     {"in": "query", "name": "offset", "schema": {"type": "integer"}}
+    ],
+    "responses": {"200": {"description": "ok"}}
+   },
+   "post": {
+    "operationId": "tags_create",
+    "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/TagCreate"}}}},
+    "responses": {"201": {"description": "created"}}
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "Tag": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}}, "required": ["id", "name"]},
+   "TagCreate": {"type": "object", "properties": {"name": {"type": "string"}}}
+  }
+ }
+}
+JSON
+    done
+    printf '%s\n' '{"server":{"version":"3.2.1"},"fixtures":{}}' >"$1/fixtures/manifest.json"
+    cat >"$1/fixtures/v2/tags/get.json" <<'JSON'
+{
+    "request": {"method": "GET", "path": "/api/v2/tags/1"},
+    "response": {"status": 200, "body": {"data": {"id": "1", "name": "Red", "metadata": {}, "usage_count": 1}}}
+}
+JSON
+    cat >"$1/fixtures/v1/tags/list.json" <<'JSON'
+{
+    "request": {"method": "GET", "path": "/api/v1/tags"},
+    "response": {"status": 200, "body": {"data": [{"id": "1"}], "pagination": {"total": 1}}}
+}
+JSON
+}
+
+B="$WORK/baseline"
+U="$WORK/upstream"
+fresh() {
+    side "$B"
+    side "$U"
+}
+compare() {
+    php "$ENGINE" compare "$B" "$U"
+}
+
+echo "--- no drift ---"
+fresh
+check "identical sides compare clean" 0 "No contract drift: server v3.2.1 matches the v3.2.1 baseline" compare
+edit "$U/openapi-v2.json" '$d->paths->{"/api/v2/tags/"}->get->parameters = array_reverse($d->paths->{"/api/v2/tags/"}->get->parameters);'
+check "a reordered parameters list is not drift: parameters are keyed by in and name" 0 "No contract drift" compare
+
+echo "--- specs ---"
+fresh
+edit "$U/openapi-v2.json" '$d->paths->{"/api/v2/vocabularies/"} = (object) ["get" => (object) ["responses" => (object) ["200" => (object) ["description" => "ok"]]]];'
+check "a path added" 1 '- Path `/api/v2/vocabularies/` added.' compare
+check "a v2 finding is reported under the v2 spec" 1 '## /api/v2 spec (`docs/openapi-v2.yaml`)' compare
+refute "a v2 finding is not reported under the v1 spec" '## /api/v1 spec' compare
+
+fresh
+edit "$U/openapi.json" 'unset($d->paths->{"/api/v2/tags/"}->post);'
+check "an operation removed" 1 '- Operation `POST /api/v2/tags/` removed.' compare
+
+fresh
+edit "$U/openapi-v2.json" '$d->paths->{"/api/v2/tags/"}->get->parameters[0]->schema->maximum = 500;'
+check "a parameter changed, named by in and name, with the values" 1 \
+    '- `GET /api/v2/tags/`: parameter `query limit`: `schema.maximum` changed: `200` → `500`.' compare
+
+fresh
+edit "$U/openapi-v2.json" '$d->paths->{"/api/v2/tags/"}->get->parameters[] = (object) ["in" => "query", "name" => "include_global"];'
+check "a parameter added" 1 '- `GET /api/v2/tags/`: parameter `query include_global` added.' compare
+
+fresh
+edit "$U/openapi-v2.json" '$d->paths->{"/api/v2/tags/"}->get->parameters[] = (object) ["in" => "header", "name" => "limit"];'
+check "a header and a query parameter of one name are two parameters" 1 \
+    '- `GET /api/v2/tags/`: parameter `header limit` added.' compare
+
+fresh
+edit "$U/openapi-v2.json" '$d->paths->{"/api/v2/tags/"}->get->responses->{"400"} = (object) ["description" => "bad"];'
+check "a status added, its numeric key read as a string" 1 '- `GET /api/v2/tags/`: status `400` added.' compare
+
+fresh
+edit "$U/openapi-v2.json" 'unset($d->paths->{"/api/v2/tags/"}->post->responses->{"201"}); $d->paths->{"/api/v2/tags/"}->post->responses->{"200"} = (object) ["description" => "ok"];'
+check "a status removed" 1 '- `POST /api/v2/tags/`: status `201` removed.' compare
+check "and its replacement added" 1 '- `POST /api/v2/tags/`: status `200` added.' compare
+
+fresh
+edit "$U/openapi-v2.json" '$d->paths->{"/api/v2/tags/"}->get->responses->{"200"}->description = "fine";'
+check "a status's content changed" 1 \
+    '- `GET /api/v2/tags/`: status `200`: `description` changed: `"ok"` → `"fine"`.' compare
+
+fresh
+edit "$U/openapi-v2.json" '$d->paths->{"/api/v2/tags/"}->post->requestBody->content->{"application/json"}->schema->{"\$ref"} = "#/components/schemas/Tag";'
+check "a request body changed" 1 \
+    '- `POST /api/v2/tags/`: request body `content.application/json.schema.$ref` changed: `"#/components/schemas/TagCreate"` → `"#/components/schemas/Tag"`.' compare
+check "under its own heading" 1 '### Request bodies' compare
+
+fresh
+edit "$U/openapi-v2.json" '$d->components->schemas->Tag->properties->color = (object) ["type" => "string"];'
+check "a schema property added" 1 '- Schema `Tag`: property `color` added.' compare
+
+fresh
+edit "$U/openapi-v2.json" '$d->components->schemas->Tag->required[] = "slug";'
+check "a schema's required list changed, compared whole" 1 \
+    '- Schema `Tag`: `required` changed: `["id","name"]` → `["id","name","slug"]`.' compare
+
+fresh
+edit "$U/openapi-v2.json" '$d->components->schemas->Vocabulary = (object) ["type" => "object"];'
+check "a schema added" 1 '- Schema `Vocabulary` added.' compare
+
+fresh
+edit "$U/openapi-v2.json" '$d->servers = [(object) ["url" => "/"]];'
+check "anything else is still reported" 1 '- `servers` added: `[{"url":"/"}]`.' compare
+
+fresh
+edit "$U/openapi.json" '$d->info->version = "3.3.0";'
+edit "$U/openapi-v2.json" '$d->info->version = "3.3.0";'
+printf '%s\n' '{"tag":"v3.3.0","commit":"1111111111111111111111111111111111111111","image":"ghcr.io/octoverse-id/octonomy:3.3.0@sha256:2222222222222222222222222222222222222222222222222222222222222222"}' >"$U/source.json"
+check "a newer release that moved only its version says so" 1 "Only the version moved" compare
+check "and names the version" 1 '- `info.version` changed: `"3.2.1"` → `"3.3.0"`.' compare
+check "and the issue it belongs to is the baseline's" 1 "<!-- contract-drift-issue-title: Contract drift from the v3.2.1 baseline -->" compare
+edit "$U/openapi-v2.json" '$d->components->schemas->Tag->properties->color = (object) ["type" => "string"];'
+refute "a newer release that moved more than its version does not say only the version moved" "Only the version moved" compare
+
+fresh
+printf 'openapi: 3.0.3 # reformatted\n' >"$U/openapi-v2.yaml"
+check "a file whose bytes changed but parse the same is still reported" 1 "parses to the same document" compare
+
+echo "--- the release ---"
+fresh
+edit "$U/source.json" '$d->image = "ghcr.io/octoverse-id/octonomy:3.2.1@sha256:3333333333333333333333333333333333333333333333333333333333333333";'
+check "a re-pushed image for the baseline's own tag" 1 "Release \`v3.2.1\` now resolves to image" compare
+fresh
+edit "$U/source.json" '$d->commit = "4444444444444444444444444444444444444444";'
+check "a moved tag" 1 "Tag \`v3.2.1\` now points at commit \`4444444444444444444444444444444444444444\`" compare
+fresh
+edit "$U/source.json" '$d->tag = "v3.1.0";'
+check "a newest release older than the baseline" 1 "is older than the baseline" compare
+
+echo "--- fixtures ---"
+fresh
+edit "$U/fixtures/v2/tags/get.json" '$d->response->status = 201; $d->response->body->data->color = "red"; unset($d->response->body->data->usage_count);'
+check "a fixture's status changed" 1 '  - `response.status` changed: `200` → `201`.' compare
+check "a fixture's field added" 1 '  - `response.body.data.color` added: `"red"`.' compare
+check "a fixture's field removed" 1 '  - `response.body.data.usage_count` removed (was `1`).' compare
+check "named by file" 1 '- `v2/tags/get.json`:' compare
+
+fresh
+edit "$U/fixtures/v2/tags/get.json" '$d->response->body->data->metadata = [];'
+check "an empty object that became an empty list" 1 '  - `response.body.data.metadata` changed: `{}` → `[]`.' compare
+
+fresh
+edit "$U/fixtures/v1/tags/list.json" '$d->response->body->data[] = (object) ["id" => "2"];'
+check "a list compared index by index" 1 '  - `response.body.data[1]` added: `{"id":"2"}`.' compare
+
+fresh
+edit "$U/fixtures/v2/tags/get.json" '$d->response = (object) array_reverse(get_object_vars($d->response));'
+check "key order alone is still reported" 1 "The bytes changed but every value is the same (key order or formatting)." compare
+
+fresh
+cp "$U/fixtures/v2/tags/get.json" "$U/fixtures/v2/tags/new.json"
+rm "$U/fixtures/v1/tags/list.json"
+check "a fixture only in the re-capture" 1 '- `v2/tags/new.json`: only in the re-capture' compare
+check "a fixture only in the baseline" 1 '- `v1/tags/list.json`: only in the baseline corpus' compare
+
+fresh
+rm -rf "$U/fixtures"
+printf 'capture-fixtures: tags/get answered 500, expected 200\n' >"$U/capture-error.txt"
+check "a capture that stopped is a finding, with its message" 1 "tags/get answered 500, expected 200" compare
+
+fresh
+edit "$U/fixtures/v2/tags/get.json" 'for ($i = 0; $i < 30; $i++) { $d->response->body->data->{"f{$i}"} = $i; }'
+check "a long list of changes in one file is cut, and says how much was cut" 1 "…and 10 more." compare
+
+echo "--- synthetic runs ---"
+fresh
+edit "$U/source.json" '$d->synthetic = "spec";'
+edit "$U/openapi-v2.json" '$d->paths->{"/contract-drift-synthetic/"} = (object) ["get" => (object) ["responses" => (object) []]];'
+check "a synthetic run is titled as one" 1 "# [synthetic] Contract drift: server v3.2.1" compare
+check "and files its own issue" 1 "<!-- contract-drift-issue-title: [synthetic] Contract drift from the v3.2.1 baseline -->" compare
+check "and says what it added" 1 "This run added a spec change on purpose" compare
+
+echo "--- could not compare ---"
+fresh
+edit "$U/openapi-v2.json" '$d = (object) ["openapi" => "3.0.3"];'
+check "a converted spec without paths cannot be compared, rather than comparing clean" 2 "is not an OpenAPI document with paths" compare
+fresh
+rm -rf "$U/fixtures"
+check "a re-capture with neither fixtures nor an error cannot be compared" 2 "has no manifest.json" compare
+fresh
+printf '{' >"$U/fixtures/v2/tags/get.json"
+check "a fixture that is not JSON cannot be compared" 2 "is not valid JSON" compare
+fresh
+rm "$U/source.json"
+check "a side without its source cannot be compared" 2 "could not read" compare
+
+echo "--- which release ---"
+releases() {
+    printf '%s\n' "$@" | php "$ENGINE" newest-release
+}
+check "the newest stable release by version, not by order or date" 0 "v3.10.0" releases \
+    '{"tag_name":"v3.9.9","draft":false,"prerelease":false}' \
+    '{"tag_name":"v3.10.0","draft":false,"prerelease":false}' \
+    '{"tag_name":"v3.2.1","draft":false,"prerelease":false}'
+check "drafts, prereleases and inexact tags are not stable releases" 0 "v3.2.1" releases \
+    '{"tag_name":"v4.0.0","draft":true,"prerelease":false}' \
+    '{"tag_name":"v3.11.0","draft":false,"prerelease":true}' \
+    '{"tag_name":"v3.12","draft":false,"prerelease":false}' \
+    '{"tag_name":"v3.13.0-rc1","draft":false,"prerelease":false}' \
+    '{"tag_name":"v3.2.1","draft":false,"prerelease":false}'
+check "no stable release cannot be compared" 2 "no stable vX.Y.Z release found" releases \
+    '{"tag_name":"v4.0.0","draft":true,"prerelease":false}'
+
+echo "--- the baseline ---"
+tree() {
+    rm -rf "$WORK/tree" "$WORK/laid"
+    mkdir -p "$WORK/tree/docs" "$WORK/tree/resources/fixtures"
+    cp "$ROOT/docs/openapi.yaml" "$ROOT/docs/openapi-v2.yaml" "$WORK/tree/docs/"
+    cp "$ROOT/resources/fixtures/manifest.json" "$WORK/tree/resources/fixtures/"
+}
+tree
+check "the vendored baseline lays out" 0 - php "$ENGINE" baseline "$WORK/tree" "$WORK/laid"
+check "naming the release both headers name" 0 '"commit":"' cat "$WORK/laid/source.json"
+check "with each spec's body, not its header" 0 "openapi: 3.0.3" head -n 1 "$WORK/laid/openapi-v2.yaml"
+tree
+printf '# an edit below the header\n' >>"$WORK/tree/docs/openapi.yaml"
+check "a spec edited below its header is refused" 2 "does not hash to the sha256 its header records" \
+    php "$ENGINE" baseline "$WORK/tree" "$WORK/laid"
+tree
+edit "$WORK/tree/resources/fixtures/manifest.json" '$d->server->image = "ghcr.io/octoverse-id/octonomy:3.1.0@sha256:5555555555555555555555555555555555555555555555555555555555555555";'
+check "fixtures captured from another release than the specs are refused" 2 "but the fixtures were captured from 3.1.0" \
+    php "$ENGINE" baseline "$WORK/tree" "$WORK/laid"
+
+echo "--- synthetic changes ---"
+printf 'openapi: 3.0.3\ninfo:\n  version: 3.2.1\npaths:\n  /api/v2/tags/:\n    get: {}\n' >"$WORK/spec.yaml"
+check "a synthetic path goes directly under paths:" 0 - "$GATE" synthesize-spec "$WORK/spec.yaml" contract-drift-canary
+check "as a whole operation" 0 "$(printf 'paths:\n  /contract-drift-canary/:\n    get:\n      operationId: contract-drift-canary')" cat "$WORK/spec.yaml"
+printf 'openapi: 3.0.3\n' >"$WORK/spec.yaml"
+check "a spec with no paths: line cannot take one" 2 "has no top-level 'paths:' line" \
+    "$GATE" synthesize-spec "$WORK/spec.yaml" contract-drift-canary
+fresh
+check "a synthetic fixture field goes into one captured response" 0 - "$GATE" synthesize-fixture "$U/fixtures" contract-drift-canary
+check "and the comparison names it" 1 '`response.body.data.contract_drift_canary` added: `true`.' compare
+
+echo "--- the issue ---"
+# A fake gh on PATH: it answers from $WORK/gh/ and records each call, so the issue path's three
+# outcomes can be asserted without GitHub.
+mkdir -p "$WORK/bin" "$WORK/gh"
+cat >"$WORK/bin/gh" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >>"$FAKE_GH/calls"
+case "$1 $2" in
+    "issue list") cat "$FAKE_GH/list" ;;
+    "issue view") cat "$FAKE_GH/view" ;;
+esac
+SH
+chmod +x "$WORK/bin/gh"
+# issue: run report-issue against the fake, print the calls it made, and exit as it exited.
+issue() {
+    : >"$WORK/gh/calls"
+    env PATH="$WORK/bin:$PATH" FAKE_GH="$WORK/gh" GITHUB_REPOSITORY=octoverse-id/octonomy-php \
+        "$GATE" report-issue "$WORK/report.md" >"$WORK/gh/out" 2>&1 && issue_rc=0 || issue_rc=$?
+    cat "$WORK/gh/calls" "$WORK/gh/out"
+    return "$issue_rc"
+}
+fresh
+edit "$U/openapi-v2.json" '$d->components->schemas->Tag->properties->color = (object) ["type" => "string"];'
+compare >"$WORK/report.md" || true
+fingerprint=$(php -r 'echo hash_file("sha256", $argv[1]);' "$WORK/report.md")
+
+printf '[]\n' >"$WORK/gh/list"
+check "with no open drift issue, one is opened under the baseline's title" 0 \
+    "issue create --repo octoverse-id/octonomy-php --title Contract drift from the v3.2.1 baseline --label contract-drift" issue
+printf '[{"number":7,"title":"Contract drift from the v3.2.1 baseline"}]\n' >"$WORK/gh/list"
+printf 'an older report\n<!-- contract-drift-fingerprint: 0000 -->\n' >"$WORK/gh/view"
+check "with one open for a different report, the new report becomes a comment" 0 "issue comment 7" issue
+refute "and no second issue is opened" "issue create" issue
+printf 'the same report\n<!-- contract-drift-fingerprint: %s -->\n' "$fingerprint" >"$WORK/gh/view"
+check "with one open that already holds this report, it is read" 0 "#7 already holds this report" issue
+refute "and nothing is added" "issue comment" issue
+printf '[{"number":8,"title":"[synthetic] Contract drift from the v3.2.1 baseline"}]\n' >"$WORK/gh/list"
+check "a synthetic issue is not the real one" 0 "issue create" issue
+
+printf '\n%s passed, %s failed\n' "$passed" "$failed"
+[ "$failed" = "0" ] || exit 1
