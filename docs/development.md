@@ -404,7 +404,8 @@ to its commit and its image digest, and then compares two things with the baseli
   envelope, so a schema diff cannot see a runtime body change; this half can. A harness or a capture
   that stops on the server's answer, a status or a shape a conforming server would not return, exits
   3, and that is reported as a finding, with run-to-run details such as ids and ports replaced so the
-  same failure reads the same every week. Any other failure of either is a failed run, never drift.
+  same failure reads the same every week. Any other failure of either is a failed run, never drift: a
+  5xx among them, since it is the server failing to answer, like no answer at all.
 
 A newer release is not drift by itself; what it changed is. One that changed only its version is
 reported as such, so the baseline can move as a pin move. A baseline tag that now resolves to another

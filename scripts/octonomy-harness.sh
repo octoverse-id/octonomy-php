@@ -171,12 +171,15 @@ fail() {
 # exits 3 instead of 1, so a caller booting a release nobody has vetted yet
 # (scripts/contract-drift.sh) can tell the contract moving from the environment
 # failing. Every other caller treats any non-zero exit alike. A status of 000 is
-# curl's "no answer arrived", which is the environment, so it stays a 1.
+# curl's "no answer arrived", and a 5xx the server failing to answer (its
+# database gone, a crash): both are the environment, so they stay a 1.
 contract_fail() {
-    if [ "$1" = "000" ]; then
-        shift
-        fail_with 1 "$*"
-    fi
+    case "$1" in
+        000 | 5??)
+            shift
+            fail_with 1 "$*"
+            ;;
+    esac
     shift
     fail_with 3 "$*"
 }
@@ -502,6 +505,11 @@ assert_namespaced_write() {
         fi
         case "$payload" in
             *namespaced_writes_disabled*)
+                # The harness sets it; whether the release still honours it is
+                # the question only when it is there.
+                if [ "$(docker exec "$APP" printenv OCTONOMY_NAMESPACE_WRITE_ENABLED 2>/dev/null)" = "true" ]; then
+                    contract_fail "$code" "the release refuses namespaced writes although OCTONOMY_NAMESPACE_WRITE_ENABLED=true reached the container"
+                fi
                 fail "namespaced writes are disabled -- OCTONOMY_NAMESPACE_WRITE_ENABLED did not reach the container"
                 ;;
             *)

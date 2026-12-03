@@ -502,7 +502,7 @@ final class FixtureCapture
 
         $label = "{$method} {$target}" . ($name === null ? '' : " ({$this->version}/{$name})");
         if ($status !== $expect) {
-            throw new ContractMoved("{$label} returned HTTP {$status}, want {$expect}: {$raw}");
+            throw self::unexpected($status, "{$label} returned HTTP {$status}, want {$expect}: {$raw}");
         }
         $decoded = $raw === '' ? null : self::decode($raw, $label);
         // A fixture records no body as null, so a body of JSON null would read as no body at all.
@@ -558,7 +558,7 @@ final class FixtureCapture
             }
             if (time() >= $deadline) {
                 $after = $within > 0 ? " after {$within}s" : '';
-                throw new ContractMoved("GET {$target} ({$name}) returned HTTP {$status}{$after}, want {$expect}: {$raw}");
+                throw self::unexpected($status, "GET {$target} ({$name}) returned HTTP {$status}{$after}, want {$expect}: {$raw}");
             }
             sleep(2);
         }
@@ -708,11 +708,12 @@ final class FixtureCapture
         ksort($encoded);
 
         // The tokens are never written, but a server that echoed one back would
-        // put it in a body; refuse rather than commit a credential.
+        // put it in a body; refuse rather than commit a credential. That is the
+        // server's answer moving, and the message names only the variable.
         foreach ($encoded as $file => $contents) {
             foreach (['OCTONOMY_TEST_TOKEN', 'OCTONOMY_TEST_NAMESPACE_A_TOKEN'] as $secret) {
                 if (str_contains($contents, $this->env[$secret])) {
-                    throw new CaptureFailed("{$file} contains the value of {$secret}; nothing was written");
+                    throw new ContractMoved("{$file} contains the value of {$secret}; nothing was written");
                 }
             }
         }
@@ -883,6 +884,16 @@ final class FixtureCapture
         }
 
         return $value;
+    }
+
+    /**
+     * A status other than the one expected. A 5xx is the server failing to answer (its database
+     * gone, a crash), which says nothing about the contract, so it is a failed capture like no
+     * answer at all; any other status is the server answering off contract.
+     */
+    private static function unexpected(int $status, string $message): CaptureFailed
+    {
+        return $status >= 500 ? new CaptureFailed($message) : new ContractMoved($message);
     }
 
     /**
