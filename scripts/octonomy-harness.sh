@@ -184,11 +184,29 @@ fail_with() {
     _fw_status="$1"
     shift
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
-        printf '::error::harness: %s\n' "$*" >&2
+        printf '::error::harness: %s\n' "$*" | scrub >&2
     else
-        printf 'harness: ERROR: %s\n' "$*" >&2
+        printf 'harness: ERROR: %s\n' "$*" | scrub >&2
     fi
     exit "$_fw_status"
+}
+
+# Every token this harness has minted, removed from what passes through: a
+# quoted response or a container log could otherwise carry one into a CI log
+# before the env file that names them exists. mint_token has checked that each
+# is A-Z a-z 0-9 _ - only, so each is a literal sed pattern.
+scrub() {
+    _scrub_script=
+    for _scrub_token in "${SERVICE_TOKEN:-}" "${NAMESPACE_A_TOKEN:-}" "${NAMESPACE_B_TOKEN:-}"; do
+        if [ -n "$_scrub_token" ]; then
+            _scrub_script="${_scrub_script}s/${_scrub_token}/[redacted]/g;"
+        fi
+    done
+    if [ -n "$_scrub_script" ]; then
+        sed "$_scrub_script"
+    else
+        cat
+    fi
 }
 
 # --- Docker plumbing -----------------------------------------------------------
@@ -335,8 +353,10 @@ mint_token() {
             "$@"
     )" || fail "could not mint the service token ${_mint_name}"
     _mint_token="$(printf '%s\n' "$_mint_output" | sed -n 's/^Token: //p')"
+    # The output is not quoted: a release that renamed the Token: line may still
+    # print the credential on another, which nothing could then redact.
     [ -n "$_mint_token" ] ||
-        fail "could not parse a token out of create_service_token output for ${_mint_name}: ${_mint_output}"
+        fail "could not find a 'Token: ' line in create_service_token's output for ${_mint_name} ($(printf '%s\n' "$_mint_output" | wc -l | tr -d ' ') lines, not shown since they may hold the credential)"
     # The token is written unquoted into the sourced env file, like every other
     # value, so it gets the same check: octo_<hex>_<token_urlsafe> today.
     case "$_mint_token" in
@@ -349,7 +369,7 @@ dump_logs() {
     for name in "$DB" "$APP"; do
         if docker ps -a --filter "name=^${name}$" --format '{{.Names}}' | grep -q .; then
             printf '\n===== docker logs %s =====\n' "$name" >&2
-            docker logs --tail "${OCTONOMY_HARNESS_LOG_TAIL:-100}" "$name" >&2 2>&1 || true
+            { docker logs --tail "${OCTONOMY_HARNESS_LOG_TAIL:-100}" "$name" 2>&1 || true; } | scrub >&2
         fi
     done
 }
@@ -411,12 +431,12 @@ wait_for_ready() {
         fi
         sleep_within "$deadline" "$READY_INTERVAL"
     done
-    # A 4xx at the end is a running server refusing the probe itself: the
-    # endpoint moved or changed what it accepts. 503 is its readiness report
-    # (the database is not there yet), and 000 or another 5xx is a server
-    # that is not up, both the environment's.
+    # A 3xx or 4xx at the end is a running server answering the probe with
+    # something else: the endpoint moved, redirects, or refuses the request.
+    # 503 is its readiness report (the database is not there yet), and 000 or
+    # another 5xx is a server that is not up, both the environment's.
     case "$_ready_code" in
-        4??) contract_fail "$_ready_code" "/health/ready answered HTTP ${_ready_code}, not 200, at the end of ${READY_TIMEOUT}s: the readiness probe has moved or refuses the request" ;;
+        3?? | 4??) contract_fail "$_ready_code" "/health/ready answered HTTP ${_ready_code}, not 200, at the end of ${READY_TIMEOUT}s: the readiness probe has moved or refuses the request" ;;
     esac
     fail "/health/ready did not return 200 within ${READY_TIMEOUT}s (last answer: HTTP ${_ready_code})"
 }

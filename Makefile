@@ -74,7 +74,8 @@ fixtures: ## Re-capture the response fixtures from a fresh harness (replaces a r
 # octonomy-php-drift prefix, so yours keeps running (set OCTONOMY_HARNESS_PORT if 8000 is taken), and
 # writes nothing into the repository: the baseline moves only in a reviewed PR. Needs Docker, curl,
 # PHP and an authenticated gh. OCTONOMY_DRIFT_TAG=vX.Y.Z checks that release instead. CI runs it
-# weekly (contract-drift.yml) and opens an issue on drift; see docs/development.md.
+# weekly (contract-drift.yml) and opens an issue on drift; see docs/development.md. Make exits 2 for
+# drift and a failed run alike: run scripts/contract-drift.sh directly to tell them apart.
 contract-drift: ## Compare the newest stable server release with the vendored baseline (needs Docker, gh)
 	@set -e; \
 	work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; \

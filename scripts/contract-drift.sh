@@ -190,8 +190,13 @@ image_digest() {
 
 resolve() {
     if [ -n "${OCTONOMY_DRIFT_TAG:-}" ]; then
-        printf '%s\n' "$OCTONOMY_DRIFT_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
-            fail "OCTONOMY_DRIFT_TAG must be a vX.Y.Z release tag (got '${OCTONOMY_DRIFT_TAG}')"
+        # The whole value, not each of its lines, and never echoed: it is free text from a manual run,
+        # and a line of it could read as a workflow command.
+        case "$OCTONOMY_DRIFT_TAG" in
+            *[!v0-9.]*) fail "OCTONOMY_DRIFT_TAG must be a vX.Y.Z release tag; the value given is not one" ;;
+        esac
+        printf '%s\n' "$OCTONOMY_DRIFT_TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' ||
+            fail "OCTONOMY_DRIFT_TAG must be a vX.Y.Z release tag; the value given is not one"
         TAG=$OCTONOMY_DRIFT_TAG
         log "checking ${TAG}, as OCTONOMY_DRIFT_TAG asks"
     else
@@ -208,9 +213,11 @@ resolve() {
 
 # --- The specs -------------------------------------------------------------------
 
+# The release's own YAML parser reads the file next, and the engine checks what it made, so this
+# asks only that something arrived: any layout of a valid document passes.
 fetch_spec() {
     gh api -H 'Accept: application/vnd.github.raw' "repos/${REPO}/contents/docs/${1}.yaml?ref=${COMMIT}" >"$2" &&
-        grep -q '^openapi:' "$2"
+        [ -s "$2" ]
 }
 
 # to_json <yaml> <json>: offline, in the release image, so the reader is the writer. What the image
@@ -370,12 +377,19 @@ finish() {
 }
 
 # compare <baseline> <side> <report>: the engine's verdict, as a number, without set -e ending the
-# run on drift.
+# run on drift. The report is written beside its place and moved in only with a verdict, so a
+# report that is there is whole; the engine fails (2) rather than leave one partly written.
 compare() {
-    if php "$ENGINE" compare "$1" "$2" >"$3"; then
+    rm -f "$3"
+    if php "$ENGINE" compare "$1" "$2" >"$3.partial"; then
         VERDICT=0
     else
         VERDICT=$?
+    fi
+    if [ "$VERDICT" -le 1 ]; then
+        mv "$3.partial" "$3"
+    else
+        rm -f "$3.partial"
     fi
 }
 
@@ -428,12 +442,16 @@ cmd_run() {
         mkdir -m 700 "$_work" 2>/dev/null || fail "could not create the work dir $1"
     fi
     WORK=$_work
-    mkdir -m 700 "$WORK/raw"
+    mkdir -m 700 "$WORK/raw" "$WORK/raw/tmp"
+    # Every temporary file of the run, the harness's response bodies included, is made in here, so
+    # none can land in the repository through an inherited TMPDIR, and exit removes them all.
+    TMPDIR="$WORK/raw/tmp"
+    export TMPDIR
     require php docker gh
     case "${OCTONOMY_DRIFT_SYNTHETIC:-}" in
         '' | none) SYNTHETIC_KIND= ;;
         spec | fixture) SYNTHETIC_KIND=$OCTONOMY_DRIFT_SYNTHETIC ;;
-        *) fail "OCTONOMY_DRIFT_SYNTHETIC must be spec, fixture or none (got '${OCTONOMY_DRIFT_SYNTHETIC}')" ;;
+        *) fail "OCTONOMY_DRIFT_SYNTHETIC must be spec, fixture or none; the value given is none of them" ;;
     esac
 
     resolve
@@ -527,12 +545,21 @@ cmd_report_issue() {
         gh issue create --repo "$_repo" --title "$_title" --label "$LABEL" --body-file "$_body"
         return
     fi
-    _seen="${_report}.seen.txt"
-    jq -rs --argjson number "$_number" '.[][] | select(.number == $number) | .body // ""' "$_open" >"$_seen" ||
+    # Only what the issue's author wrote counts as reported: that is this job, which opened it, and a
+    # comment anyone else posts with a fingerprint in it must not silence a new report.
+    _author=$(jq -rs --argjson number "$_number" '.[][] | select(.number == $number) | .user.login // empty' "$_open") ||
         fail "could not read #${_number} in ${_repo}"
-    gh api --paginate "repos/${_repo}/issues/${_number}/comments?per_page=100" --jq '.[].body' >>"$_seen" ||
+    _comments="${_report}.comments.json"
+    gh api --paginate "repos/${_repo}/issues/${_number}/comments?per_page=100" >"$_comments" ||
         fail "could not read the comments on #${_number} in ${_repo}"
-    if grep -qF "$_marker" "$_seen"; then
+    # Each step's status is its own (sh has no pipefail), and line endings are made \n so the marker
+    # matches as a whole line.
+    _seen="${_report}.seen.txt"
+    jq -rs --argjson number "$_number" '.[][] | select(.number == $number) | .body // ""' "$_open" >"$_seen.crlf" &&
+        jq -rs --arg author "$_author" '.[][] | select(.user.login == $author) | .body // ""' "$_comments" >>"$_seen.crlf" ||
+        fail "could not read #${_number} in ${_repo}"
+    tr -d '\r' <"$_seen.crlf" >"$_seen"
+    if grep -qxF "$_marker" "$_seen"; then
         log "#${_number} already holds this report; nothing to add"
         return
     fi

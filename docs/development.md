@@ -451,6 +451,8 @@ pin, re-captures with `make fixtures`, and names the tag in [versioning.md](vers
 change the SDK has to follow in that PR or ahead of it.
 
 `make contract-drift` runs the same script locally and prints the report. `run` takes a work dir that
-is new or empty, outside the repository, and makes it itself. It needs Docker (with
+is new or empty, outside the repository, and makes it itself. Make reports any failed recipe as its
+own exit 2, drift included, so a caller that needs the three outcomes apart runs
+`scripts/contract-drift.sh run <dir>` and reads its status. It needs Docker (with
 buildx), curl, PHP and an authenticated `gh`, and leaves a harness you have running alone; set
 `OCTONOMY_HARNESS_PORT` if port 8000 is taken.

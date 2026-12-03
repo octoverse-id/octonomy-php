@@ -70,7 +70,7 @@ final class ContractDrift
         try {
             switch ($argv[1] ?? '') {
                 case 'newest-release':
-                    fwrite(STDOUT, self::newestRelease((string) stream_get_contents(STDIN)) . "\n");
+                    self::out(self::newestRelease((string) stream_get_contents(STDIN)) . "\n");
 
                     return 0;
                 case 'baseline':
@@ -79,7 +79,7 @@ final class ContractDrift
                     return 0;
                 case 'compare':
                     [$report, $drift] = self::compare(self::arg($argv, 2), self::arg($argv, 3));
-                    fwrite(STDOUT, $report);
+                    self::out($report);
 
                     return $drift ? 1 : 0;
                 default:
@@ -89,6 +89,18 @@ final class ContractDrift
             fwrite(STDERR, 'contract-drift: ' . $e->getMessage() . "\n");
 
             return 2;
+        }
+    }
+
+    /**
+     * All of $text to stdout, or CannotCompare: a verdict must never stand beside a report that was
+     * only partly written (a full disk, a closed pipe).
+     */
+    private static function out(string $text): void
+    {
+        // Silenced: on a full disk PHP's notice would go to stdout too, and fail the same way.
+        if (@fwrite(STDOUT, $text) !== strlen($text) || !@fflush(STDOUT)) {
+            throw new CannotCompare('could not write the whole report to stdout');
         }
     }
 
@@ -117,7 +129,9 @@ final class ContractDrift
     private static function newestRelease(string $lines): string
     {
         $newest = null;
-        foreach (preg_split('/\R/', trim($lines)) ?: [] as $line) {
+        // One JSON object a line. Split on the newline alone: a byte-wise \R would also split inside
+        // a UTF-8 character whose bytes include 0x85, and break a line apart.
+        foreach (explode("\n", $lines) as $line) {
             if (trim($line) === '') {
                 continue;
             }
@@ -282,8 +296,8 @@ final class ContractDrift
      */
     private static function specFindings(string $baselineDir, string $upstreamDir, string $name): array
     {
-        $before = self::spec("{$baselineDir}/{$name}.json");
-        $after = self::spec("{$upstreamDir}/{$name}.json");
+        $before = self::spec("{$baselineDir}/{$name}.json", true);
+        $after = self::spec("{$upstreamDir}/{$name}.json", false);
 
         $findings = [];
         foreach (self::diff($before, $after, [], false) as $change) {
@@ -304,14 +318,20 @@ final class ContractDrift
         return $ordered;
     }
 
-    private static function spec(string $path): \stdClass
+    /**
+     * A converted spec. The baseline's must hold paths: a conversion that produced none would compare
+     * clean against another that did the same. The release's may hold none, since a release can
+     * remove every path of an api_version, and against the baseline's that reads as each one removed.
+     */
+    private static function spec(string $path, bool $isBaseline): \stdClass
     {
         $spec = self::decode(self::read($path), $path);
-        // A conversion that produced nothing would compare clean against another that did the same.
         $paths = $spec instanceof \stdClass ? $spec->paths ?? null : null;
-        if (!$spec instanceof \stdClass || !is_string($spec->openapi ?? null) || !$paths instanceof \stdClass
-            || get_object_vars($paths) === []) {
-            throw new CannotCompare("{$path} is not an OpenAPI document with paths");
+        if (!$spec instanceof \stdClass || !is_string($spec->openapi ?? null) || !$paths instanceof \stdClass) {
+            throw new CannotCompare("{$path} is not an OpenAPI document with a paths object");
+        }
+        if ($isBaseline && get_object_vars($paths) === []) {
+            throw new CannotCompare("{$path} has no paths, so a conversion that produced nothing would compare clean");
         }
 
         return $spec;
@@ -397,7 +417,8 @@ final class ContractDrift
         $before = self::fixtureFiles("{$baselineDir}/fixtures", 'the baseline corpus');
         $error = "{$upstreamDir}/capture-error.txt";
         if (is_file($error)) {
-            $lines = array_slice(preg_split('/\R/', trim(self::stable(self::read($error)))) ?: [], -40);
+            // stable() returns UTF-8, so the split can read characters, not bytes.
+            $lines = array_slice(preg_split('/\R/u', trim(self::stable(self::read($error)))) ?: [], -40);
             $text = implode("\n  ", $lines);
             // Longer than any run of backticks the quoted body holds, so none can close it early and
             // let the rest render as Markdown (a mention, a link) in the issue.
@@ -736,8 +757,8 @@ final class ContractDrift
         if (!is_dir(dirname($path)) && !mkdir(dirname($path), 0o777, true)) {
             throw new CannotCompare('could not create ' . dirname($path));
         }
-        if (file_put_contents($path, $contents) === false) {
-            throw new CannotCompare("could not write {$path}");
+        if (file_put_contents($path, $contents) !== strlen($contents)) {
+            throw new CannotCompare("could not write all of {$path}");
         }
     }
 

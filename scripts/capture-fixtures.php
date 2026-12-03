@@ -505,6 +505,10 @@ final class FixtureCapture
             throw new ContractMoved("{$label} returned HTTP {$status}, want {$expect}: {$raw}");
         }
         $decoded = $raw === '' ? null : self::decode($raw, $label);
+        // A fixture records no body as null, so a body of JSON null would read as no body at all.
+        if ($decoded === null && $raw !== '') {
+            throw new ContractMoved("{$label} answered a body of JSON null, which a fixture could not tell from no body: {$raw}");
+        }
 
         if ($name !== null) {
             $kept = [];
@@ -607,6 +611,10 @@ final class FixtureCapture
             'ignore_errors' => true,
             'follow_location' => 0,
             'timeout' => 30,
+            // HTTP/1.0, which PHP sends by default and is pinned here because send() relies on it: a
+            // server cannot answer a 1.0 request in chunks, so each body is framed by its
+            // Content-Length (Django's CommonMiddleware sets one), which send() then checks.
+            'protocol_version' => 1.0,
         ]]);
 
         $stream = @fopen($url, 'r', false, $context);
@@ -638,7 +646,12 @@ final class FixtureCapture
         if ($status === 0) {
             throw new CaptureFailed("{$method} {$url} answered without an HTTP status line; is the harness up?");
         }
+        // Without a length, a body cut short by the connection reads like a whole one, so it cannot be
+        // trusted as the server's answer: a failed capture, never drift. 204 and 304 carry no body.
         $length = $responseHeaders['content-length'] ?? null;
+        if ($length === null && !($raw === '' && in_array($status, [204, 304], true))) {
+            throw new CaptureFailed("{$method} {$url} answered HTTP {$status} without a Content-Length, so a whole body cannot be told from a cut one");
+        }
         if ($length !== null && $length !== (string) strlen($raw)) {
             throw new CaptureFailed("{$method} {$url} announced {$length} bytes and delivered " . strlen($raw) . '; the connection was cut');
         }

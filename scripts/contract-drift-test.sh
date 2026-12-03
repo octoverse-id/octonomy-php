@@ -300,6 +300,8 @@ check "a capture that stopped on the server's answer is a finding, with its mess
 check "with what changes between runs replaced, so the same failure reads the same" 1 \
     'GET /api/v2/tags/<uuid> returned HTTP 500, want 200: {"request_id":"req_<id>","at":"<timestamp>","url":"<harness>/x","token":"[redacted]"}' compare
 refute "and no token left in it" "octo_ab12" compare
+printf 'capture-fixtures: GET /api/v2/tags answered 500: {"name":"\304\205 x"}\n' >"$U/capture-error.txt"
+check "its UTF-8 is quoted whole" 1 '{"name":"ą x"}' compare
 printf 'capture-fixtures: GET /api/v2/tags answered 500: ```\n@someone \377 ````\n' >"$U/capture-error.txt"
 check "a quoted body cannot close the block it is quoted in" 1 "$(printf '  `````text\n  capture-fixtures: GET /api/v2/tags answered 500: ```\n  @someone \357\277\275 ````\n  `````')" compare
 
@@ -316,9 +318,21 @@ check "and files its own issue" 1 "<!-- contract-drift-issue-title: [synthetic] 
 check "and says what it added" 1 "This run added a spec change on purpose" compare
 
 echo "--- could not compare ---"
+if [ -w /dev/full ]; then
+    fresh
+    check "a report that cannot be written whole is a failed run, never a verdict" 2 \
+        "could not write the whole report" sh -c 'php "$1" compare "$2" "$3" >/dev/full' sh "$ENGINE" "$B" "$U"
+fi
 fresh
 edit "$U/openapi-v2.json" '$d = (object) ["openapi" => "3.0.3"];'
-check "a converted spec without paths cannot be compared, rather than comparing clean" 2 "is not an OpenAPI document with paths" compare
+check "a converted spec without a paths object cannot be compared" 2 "is not an OpenAPI document with a paths object" compare
+fresh
+edit "$B/openapi-v2.json" '$d->paths = new stdClass();'
+check "nor a baseline with no paths, which would compare clean against a conversion that made none" 2 \
+    "has no paths, so a conversion that produced nothing would compare clean" compare
+fresh
+edit "$U/openapi-v2.json" '$d->paths = new stdClass();'
+check "but a release that removed every path is drift, path by path" 1 '- Path `/api/v2/tags/` removed.' compare
 fresh
 rm -rf "$U/fixtures"
 check "a re-capture with neither fixtures nor an error cannot be compared" 2 "has no manifest.json" compare
@@ -353,6 +367,10 @@ check "drafts, prereleases and inexact tags are not stable releases" 0 "v3.2.1" 
     '{"tag_name":"v3.2.1","draft":false,"prerelease":false}'
 check "no stable release cannot be compared" 2 "no stable vX.Y.Z release found" releases \
     '{"tag_name":"v4.0.0","draft":true,"prerelease":false}'
+check "a tag holding UTF-8 is read whole, as an inexact tag" 0 "v3.2.1" releases \
+    '{"tag_name":"v3.2.1-\u0105","draft":false,"prerelease":false}' \
+    "$(printf '{"tag_name":"v9-\304\205","draft":false,"prerelease":false}')" \
+    '{"tag_name":"v3.2.1","draft":false,"prerelease":false}'
 
 echo "--- the baseline ---"
 tree() {
@@ -413,6 +431,23 @@ check "a work dir holding an earlier run's files is refused" 2 "is not empty; gi
     "$GATE" run "$WORK/used"
 ln -s "$WORK/used" "$WORK/used-link"
 check "and so is a symlink standing for one" 2 "could not create the work dir" "$GATE" run "$WORK/used-link"
+# The inputs a manual run takes are checked whole and never echoed. Stubs stand in for docker and gh,
+# which the checks come before.
+mkdir -p "$WORK/stub"
+printf '#!/bin/sh\nexit 1\n' >"$WORK/stub/docker"
+cp "$WORK/stub/docker" "$WORK/stub/gh"
+chmod +x "$WORK/stub/docker" "$WORK/stub/gh"
+inputs() {
+    rm -rf "$WORK/inputs"
+    env PATH="$WORK/stub:$PATH" "$@" "$GATE" run "$WORK/inputs"
+}
+check "a tag with a second line is refused" 2 "OCTONOMY_DRIFT_TAG must be a vX.Y.Z release tag" \
+    inputs OCTONOMY_DRIFT_TAG="$(printf 'v3.2.1\n::error::injected')"
+refute "without echoing it" "injected" inputs OCTONOMY_DRIFT_TAG="$(printf 'v3.2.1\n::error::injected')"
+check "and so is one that is not exact" 2 "OCTONOMY_DRIFT_TAG must be a vX.Y.Z release tag" inputs OCTONOMY_DRIFT_TAG=v3.2
+check "a synthetic kind the gate does not know is refused" 2 "must be spec, fixture or none" \
+    inputs OCTONOMY_DRIFT_SYNTHETIC='::error::injected'
+refute "without echoing it" "injected" inputs OCTONOMY_DRIFT_SYNTHETIC='::error::injected'
 
 echo "--- the issue ---"
 # A fake gh on PATH: it answers from $WORK/gh/ and records each call, so the issue path's outcomes
@@ -435,9 +470,13 @@ issue() {
     cat "$WORK/gh/calls" "$WORK/gh/out"
     return "$issue_rc"
 }
-# open <number> <key line> <body>: one open issue, as the REST API lists it.
+# open_issue <number> <key line> <body>: one open issue, as the REST API lists it, opened by the job.
 open_issue() {
-    php -r 'echo json_encode([["number" => (int) $argv[1], "title" => "renamed by someone", "body" => "{$argv[2]}\n{$argv[3]}", "pull_request" => null]]);' "$@"
+    php -r 'echo json_encode([["number" => (int) $argv[1], "title" => "renamed by someone", "body" => "{$argv[2]}\n{$argv[3]}", "user" => ["login" => "github-actions[bot]"], "pull_request" => null]]);' "$@"
+}
+# comment <login> <body>: one page of comments, as the REST API lists them.
+comment() {
+    php -r 'echo json_encode([["user" => ["login" => $argv[1]], "body" => $argv[2]]]);' "$@"
 }
 fresh
 edit "$U/openapi-v2.json" '$d->components->schemas->Tag->properties->color = (object) ["type" => "string"];'
@@ -446,18 +485,22 @@ fingerprint=$(php -r 'echo hash_file("sha256", $argv[1]);' "$WORK/report.md")
 key='<!-- contract-drift-issue-title: Contract drift from the v3.2.1 baseline -->'
 
 printf '[]\n' >"$WORK/gh/list"
-: >"$WORK/gh/comments"
+printf '[]\n' >"$WORK/gh/comments"
 check "with no open drift issue, one is opened under the baseline's title" 0 \
     "issue create --repo octoverse-id/octonomy-php --title Contract drift from the v3.2.1 baseline --label contract-drift" issue
 { printf '[]'; open_issue 7 "$key" 'an older report'; } >"$WORK/gh/list"
-printf 'an older report\n<!-- contract-drift-fingerprint: 0000 -->\n' >"$WORK/gh/comments"
+comment 'github-actions[bot]' "$(printf 'an older report\n<!-- contract-drift-fingerprint: 0000 -->')" >"$WORK/gh/comments"
 check "one found on a later page by its body, whatever its title, takes the new report as a comment" 0 \
     "issue comment 7" issue
 refute "and no second issue is opened" "issue create" issue
-printf 'the same report\n<!-- contract-drift-fingerprint: %s -->\n' "$fingerprint" >"$WORK/gh/comments"
+{ printf '[]'; comment 'github-actions[bot]' "$(printf 'the same report\r\n<!-- contract-drift-fingerprint: %s -->\r\n' "$fingerprint")"; } >"$WORK/gh/comments"
 check "with one open whose comments already hold this report, it is read" 0 "#7 already holds this report" issue
 refute "and nothing is added" "issue comment" issue
-: >"$WORK/gh/comments"
+comment 'someone' "$(printf 'quoting it\n<!-- contract-drift-fingerprint: %s -->' "$fingerprint")" >"$WORK/gh/comments"
+check "but a comment by anyone else, fingerprint and all, does not count as the report" 0 "issue comment 7" issue
+comment 'github-actions[bot]' "see <!-- contract-drift-fingerprint: $fingerprint --> inline" >"$WORK/gh/comments"
+check "nor does the fingerprint inside a line" 0 "issue comment 7" issue
+printf '[]\n' >"$WORK/gh/comments"
 open_issue 7 "$key" "the first report
 <!-- contract-drift-fingerprint: $fingerprint -->" >"$WORK/gh/list"
 check "and so it is when the issue's own body holds it" 0 "#7 already holds this report" issue
@@ -476,6 +519,7 @@ refute "which comments nothing" "issue comment" issue
 : >"$WORK/gh/comments"
 printf '[]\n' >"$WORK/gh/list"
 { printf '%s\n' "$key"; php -r 'echo str_repeat("\u{00e9}", 40000), "\xff";'; } >"$WORK/report.md"
+printf '[]\n' >"$WORK/gh/comments"
 check "a long report that is not all UTF-8 is still opened" 0 "issue create" issue
 check "as UTF-8, cut on a character boundary to fit an issue" 0 "ok" php -r '
     $body = (string) file_get_contents($argv[1]);
