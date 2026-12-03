@@ -68,11 +68,12 @@ changing the types and paths.
 Caller ─▶ Service::method ─▶ Transport::one / many / none ─▶ PSR-18 client ─▶ Octonomy /api/{v1|v2}
                                    │
                                    ├─ v1 + namespace or include_global → throw LogicException, nothing sent
-                                   ├─ 2xx, envelope ok      → data object → Model::fromArray($object, $apiVersion)
-                                   │                         → rows        → ResultList<Model>
-                                   ├─ 2xx, envelope missing → throw MalformedResponseException
-                                   ├─ 2xx, field rejected   → throw MalformedResponseException (endpoint, api_version, field)
-                                   └─ !2xx                  → throw ApiException subclass (statusCode, errorCode, details, requestId)
+                                   ├─ one/many: 2xx, envelope ok      → data object → Model::fromArray($object, $apiVersion)
+                                   │                                    → rows        → ResultList<Model>
+                                   ├─ one/many: 2xx, envelope missing → throw MalformedResponseException
+                                   ├─ one/many: 2xx, field rejected   → throw MalformedResponseException (endpoint, api_version, field)
+                                   ├─ none: 2xx                       → nothing; any body is ignored
+                                   └─ !2xx                            → throw ApiException subclass (statusCode, errorCode, details, requestId)
                                      every throw above, after the guard, carries the request's RequestContext
 ```
 

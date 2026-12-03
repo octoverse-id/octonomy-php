@@ -14,9 +14,10 @@ condition changed. Bugs and planned work are GitHub issues, not entries here.
 
 - **What:** typed event and snapshot classes for each `event_type`, decoded from a verified delivery,
   and a PSR-15 request handler that verifies and dispatches them.
-- **Why deferred:** no Octonomy deployment emits webhooks yet. The server's outbox transport defaults
-  to `logging`, so a typed event model would be written against a payload no consumer has received,
-  and could drift before the first delivery. `Webhook::verify()`
+- **Why deferred:** when this was deferred, no known deployment emitted webhooks. The server's outbox
+  transport defaults to `logging`, and webhooks need an operator to switch it. A typed event model
+  would be written against a payload no consumer of this SDK has received, and could drift before
+  the first delivery. `Webhook::verify()`
   ([#26](https://github.com/octoverse-id/octonomy-php/issues/26)) ships instead, because it is right
   whatever the payloads become: an HMAC over the raw body, compared in constant time.
 - **Reopen when:** a deployment sets `OCTONOMY_OUTBOX_TRANSPORT=webhook` and a consumer of this SDK
@@ -26,11 +27,10 @@ condition changed. Bugs and planned work are GitHub issues, not entries here.
 
 - **What:** a service provider, a publishable config file and a container binding, shipped as a
   package.
-- **Why deferred:** nothing says which framework, or which version of one, the consumers run. A
-  package would also be two packages: a Laravel 7-era application on PHP 7.4 and a Laravel 11
-  application on PHP 8.2 need different provider code. The client takes one options array, so wiring
-  it needs no package. [The guide](docs/guide.md#13-in-a-framework) shows that wiring for Laravel and
-  Symfony.
+- **Why deferred:** nothing says which framework, or which version of one, the consumers run, and a
+  package would have to support both SDK lines and every Laravel version they serve. Wiring the
+  client needs no package, since it takes one options array:
+  [the guide](docs/guide.md#13-in-a-framework) does it for Laravel and Symfony in a few lines.
 - **Reopen when:** a consumer names its framework and version, and the guide's wiring falls short
   for it.
 
@@ -38,9 +38,10 @@ condition changed. Bugs and planned work are GitHub issues, not entries here.
 
 - **What:** a helper that decodes a model's `metadata` into a caller's own type, like octonomy-go's
   `DecodeMetadata[T]`.
-- **Why deferred:** PHP has no generics, so the helper has no clean analogue here. A caller's own
-  mapper over the array would be the whole of it. `metadata` is caller-written JSON, and it reads back
-  in the shape it was written: an array at the top level, objects below it as `\stdClass`
+- **Why deferred:** no caller is known to map metadata the same way twice, so a helper would remove no
+  code yet. PHP has no runtime generics either, so a helper could type its result only in PHPDoc
+  templates, which a caller's own mapper can carry as well. `metadata` is caller-written JSON, and it
+  reads back in the shape it was written: an array at the top level, objects below it as `\stdClass`
   ([#48](https://github.com/octoverse-id/octonomy-php/issues/48),
   [`docs/api.md`](docs/api.md#metadata-round-trips)).
 - **Reopen when:** callers repeat the same mapping often enough that a helper would remove real code.
@@ -51,11 +52,12 @@ condition changed. Bugs and planned work are GitHub issues, not entries here.
 - **What:** a hosted Octonomy with published credentials, so an evaluator could try the SDK with
   nothing installed.
 - **Why deferred:** it was considered and cut. Read-only credentials cannot run the quickstart,
-  which writes. Published write credentials cannot be protected: the server configures no request
-  throttling, so anyone holding them could load the instance at will. And no one is named to own the
-  hosting and its abuse. The dev server gives the same trial locally in two commands
+  which writes. Published write credentials would let anyone load the instance: the server has no
+  request throttling of its own, and its operations guide puts rate limiting at the edge, in front of
+  it. So a public instance needs that edge, and someone to run it and handle abuse, and no one is
+  named. The dev server gives the same trial locally in two commands
   (`vendor/bin/octonomy-dev-server run examples/quickstart.php`).
-- **Reopen when:** the server can rate-limit a token, and someone is named to own the instance.
+- **Reopen when:** someone is named to own the instance, its edge rate limiting and its abuse.
 
 ## Considered and cut
 
