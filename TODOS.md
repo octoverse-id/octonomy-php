@@ -14,10 +14,10 @@ condition changed. Bugs and planned work are GitHub issues, not entries here.
 
 - **What:** typed event and snapshot classes for each `event_type`, decoded from a verified delivery,
   and a PSR-15 request handler that verifies and dispatches them.
-- **Why deferred:** when this was deferred, no known deployment emitted webhooks. The server's outbox
-  transport defaults to `logging`, and webhooks need an operator to switch it. A typed event model
-  would be written against a payload no consumer of this SDK has received, and could drift before
-  the first delivery. `Webhook::verify()`
+- **Why deferred:** webhook delivery is opt-in. The server's outbox transport defaults to `logging`,
+  and an operator has to switch it to `webhook`. The plan that deferred this knew of no deployment
+  that had. A typed event model written now would follow the documented payload, not a delivery
+  anyone has received, and could drift before the first one. `Webhook::verify()`
   ([#26](https://github.com/octoverse-id/octonomy-php/issues/26)) ships instead, because it is right
   whatever the payloads become: an HMAC over the raw body, compared in constant time.
 - **Reopen when:** a deployment sets `OCTONOMY_OUTBOX_TRANSPORT=webhook` and a consumer of this SDK
@@ -27,9 +27,8 @@ condition changed. Bugs and planned work are GitHub issues, not entries here.
 
 - **What:** a service provider, a publishable config file and a container binding, shipped as a
   package.
-- **Why deferred:** nothing says which framework, or which version of one, the consumers run, and a
-  package would have to support both SDK lines and every Laravel version they serve. Wiring the
-  client needs no package, since it takes one options array:
+- **Why deferred:** nothing says which framework, or which version of one, the consumers run. Wiring
+  the client needs no package, since it takes one options array:
   [the guide](docs/guide.md#13-in-a-framework) does it for Laravel and Symfony in a few lines.
 - **Reopen when:** a consumer names its framework and version, and the guide's wiring falls short
   for it.

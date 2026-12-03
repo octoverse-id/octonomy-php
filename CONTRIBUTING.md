@@ -14,7 +14,7 @@ make test
 
 Developing `main` requires PHP 8.2+. A fix that `support/php7.4`, the 1.x line for PHP 7.4, needs
 too lands here first and is then ported to it
-([Changing the 1.x line](docs/development.md#changing-the-1x-line)). Guzzle is the only runtime
+([Changing the 1.x line](docs/development.md#changing-the-1x-line)). Guzzle is the only direct runtime
 dependency that ships code, beside the PSR HTTP interface packages it implements; every other package
 is `require-dev`.
 

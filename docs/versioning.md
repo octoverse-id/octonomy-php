@@ -8,7 +8,7 @@ source of truth for how a change maps to a version bump.
 | Surface | Where | Meaning |
 | ------- | ----- | ------- |
 | **SDK version** | `Client::VERSION` + git tag `vX.Y.Z` | Canonical SemVer for the SDK and CHANGELOG. Composer/Packagist resolve versions from git tags. |
-| **Targeted server contract** | this document + the vendored `docs/openapi.yaml` (v1) and `docs/openapi-v2.yaml` (v2) | Which Octonomy REST contract the SDK is written against: `/api/v2` by default and `/api/v1` on request, both as served since server `2.0.0`, with paths and schemas unchanged through `3.x`. Both specs are the server's own files at tag **`v3.2.1`**, the release the captured fixtures come from too. Each one's header lists where it diverges from what the server sends. |
+| **Targeted server contract** | this document + the vendored `docs/openapi.yaml` (v1) and `docs/openapi-v2.yaml` (v2) | Which Octonomy REST contract the SDK is written against: `/api/v2` by default and `/api/v1` on request, both as served since server `2.0.0`, with paths and payloads compatible through `3.x`. Both specs are the server's own files at tag **`v3.2.1`**, the release the captured fixtures come from too. Each one's header lists where it diverges from what the server sends. |
 | **Captured server release** | `resources/fixtures/manifest.json` | The server build the unit suite's response bodies, and `Testing\FixtureClient`'s, were captured from (currently `3.2.1`, the harness pin). It moves only in a reviewed fixture-refresh PR. |
 
 The SDK versions **independently** of the Octonomy server. `make version-check` asserts `Client::VERSION`
@@ -102,8 +102,9 @@ is not, and it can learn to find more writes in any minor release.
 ## Relationship to the server's API version
 
 `/api/v2` became the server's primary surface at server `2.0.0`, adding the merchant/sub-tenant
-namespace axis. `/api/v1` is still served and not deprecated. Server `3.x` changed neither REST
-contract's paths or schemas, though `3.2.1` fixed how a tag list is ordered
+namespace axis. `/api/v1` is still served and not deprecated. Server `3.x` kept both REST
+contracts' paths and payloads compatible. `3.1.1` corrected the published OpenAPI files to match
+what the API already sent, and `3.2.1` fixed how a tag list is ordered
 ([api.md](api.md#walking-a-list)). There is no `/api/v3`. The SDK calls v2 unless a client is
 constructed with `api_version` v1, which a server older than `2.0.0` needs. Server minor/patch releases that keep these
 contracts are additive and require at most a **minor** SDK bump to surface new fields or endpoints. A

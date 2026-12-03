@@ -73,7 +73,7 @@ Caller ─▶ Service::method ─▶ Transport::one / many / none ─▶ PSR-18 
                                    ├─ one/many: 2xx, envelope missing → throw MalformedResponseException
                                    ├─ one/many: 2xx, field rejected   → throw MalformedResponseException (endpoint, api_version, field)
                                    ├─ none: 2xx                       → nothing; any body is ignored
-                                   └─ !2xx                            → throw ApiException subclass (statusCode, errorCode, details, requestId)
+                                   └─ !2xx                            → throw ApiException, or the subclass that applies (statusCode, errorCode, details, requestId)
                                      every throw above, after the guard, carries the request's RequestContext
 ```
 

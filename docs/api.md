@@ -142,8 +142,9 @@ caller's own: the others are UUIDs the server assigned, and a resource type is a
 carries the resource id in its body, where the server accepts a `/`. After that, `resources()`
 cannot reach the resource: its `listTags()` and `listAuditLogs()` answer 404 and throw
 `NotFoundException` (seen on server 3.2.1). So does `replaceTags()`, which sends to the same route as
-`listTags()`. What carries the id in a query or a body still works: the tag's `listResources()`,
-`auditLogs()->list()` filtered by `resourceType` and `resourceId`, and `assignments()->remove()`. A
+`listTags()`. What carries the id in a query or a body still works: `auditLogs()->list()` filtered
+by `resourceType` and `resourceId`, and `assignments()->remove()`. The tag's `listResources()` still
+lists the resource among the tag's. A
 type or id that is exactly `.` or `..`, which the server's routes accept, is sent as `%2E` or
 `%2E%2E`: left as it is, libcurl would remove it as a dot segment and send the request to another
 endpoint. libcurl
