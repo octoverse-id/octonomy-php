@@ -366,7 +366,7 @@ against numbers rather than an opinion. They are targets, not claims. The releas
 | --- | --- | --- |
 | Time to hello world (TTHW), warm | under 2 minutes | [the protocol below](#timing-the-first-call), with both images already pulled |
 | TTHW, cold | recorded, never judged | the same protocol with neither image present, whenever a machine is in that state anyway. Pulling the images dominates, and depends on the connection |
-| Steps to a first call | 2 | the commands a reader types in an empty directory with Docker running: `composer require octoverse-id/octonomy-php`, then `vendor/bin/octonomy-dev-server run examples/quickstart.php`, with no file to write and no variable to set |
+| Steps to a first call | 2 | the commands a reader types in an empty directory, outside any Composer project, with Docker running: `composer require octoverse-id/octonomy-php`, then `vendor/bin/octonomy-dev-server run examples/quickstart.php`, with no file to write and no variable to set |
 | Error messages with a fix | 10 of 10 | [the ten failures below](#the-ten-failures), each triggered once: a message counts when it carries a `Fix:` sentence, as `Internal\ErrorMessage`'s formula requires |
 | Runnable examples | 9 of 9 | every `examples/*.php` exits 0 twice in a row against one dev server, as CI's `dev-server` job runs them |
 | Resource group coverage | 8 of 8 | [the eight groups below](#resource-groups), each with an SDK method for every operation listed for it, as [`api.md`](api.md) maps them, and its example |
@@ -384,7 +384,8 @@ server answers with, as Guzzle does by default. The measurements are external an
 
 The clock starts at `composer require` in an empty directory and stops when the quickstart prints its
 first tag. **Warm** means the Postgres and Octonomy images the dev server pins are already pulled;
-**cold** means neither is. Nothing else differs between them: Composer's cache is left as it is.
+**cold** means neither is. Nothing else differs between them: Composer's cache is left as it is. Both
+readings come from PHP's `hrtime()`, a monotonic clock that a wall-clock correction cannot move.
 
 The run boots a dev server of its own, under a random name no other run shares, so it never reuses a
 running server and its teardown removes nothing but its own. It listens on `OCTONOMY_HARNESS_PORT`,
@@ -407,9 +408,10 @@ suffix=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
 [ ${#suffix} -eq 12 ] || { echo "could not read a random suffix" >&2; exit 1; }
 export OCTONOMY_HARNESS_PORT=$port OCTONOMY_HARNESS_PREFIX="octonomy-tthw-$suffix"
 export COMPOSER=composer.json COMPOSER_VENDOR_DIR=vendor COMPOSER_BIN_DIR=vendor/bin
+now() { php -r 'echo intdiv(hrtime(true), 1000000000);'; }
 mkdir tthw                # refuses a directory that already exists
 cd ./tthw                 # ./ so that CDPATH cannot pick another tthw
-start=$(date +%s)
+start=$(now)
 # --working-dir stops a global use-parent-dir from sending the require to a parent project
 composer require --working-dir "$PWD" --no-interaction --quiet "octoverse-id/octonomy-php:$VERSION"
 teardown() {
@@ -424,8 +426,7 @@ teardown() {
 trap teardown EXIT
 vendor/bin/octonomy-dev-server run examples/quickstart.php | {
   IFS= read -r first
-  end=$(date +%s)
-  [ "$end" -ge "$start" ] || { echo "not a sample: the clock went backwards" >&2; exit 1; }
+  end=$(now)
   echo $(( end - start )) > elapsed
   cat >/dev/null
   case $first in
@@ -433,7 +434,8 @@ vendor/bin/octonomy-dev-server run examples/quickstart.php | {
     *) echo "not a sample: the quickstart printed: $first" >&2; exit 1 ;;
   esac
 }
-echo "TTHW $(cat elapsed)s for octoverse-id/octonomy-php:$VERSION"
+elapsed=$(cat elapsed)
+echo "TTHW ${elapsed}s for octoverse-id/octonomy-php:$VERSION"
 ```
 
 A run that fails anywhere, or whose quickstart does not start with a new tag, prints no TTHW. The
