@@ -424,7 +424,9 @@ teardown() {
 trap teardown EXIT
 vendor/bin/octonomy-dev-server run examples/quickstart.php | {
   IFS= read -r first
-  echo $(( $(date +%s) - start )) > elapsed
+  end=$(date +%s)
+  [ "$end" -ge "$start" ] || { echo "not a sample: the clock went backwards" >&2; exit 1; }
+  echo $(( end - start )) > elapsed
   cat >/dev/null
   case $first in
     "merchant:acme "*"-> tag 'featured' created") ;;

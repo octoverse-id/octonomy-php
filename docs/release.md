@@ -76,7 +76,9 @@ mode, which fails if `CHANGELOG.md` has no release heading. All must pass.
    records the totals as the baseline, and the issues opened since the repository was created.
    - **Packagist installs:** `downloads.total` from
      `curl -fsS https://packagist.org/packages/octoverse-id/octonomy-php.json | jq -n -e 'input | .package.downloads.total | numbers'`,
-     and its difference from the previous DX check's total. When that prints no number and exits
+     with the UTC time it was read, and its difference from the previous DX check's total. Read it
+     as soon as Packagist lists this version. The difference covers the time between the two reads,
+     not between the two releases, so give both times. When the command prints no number and exits
      non-zero, record the installs as unavailable, never as 0. The difference is unavailable whenever
      either total is; the next check still records its own total.
    - **GitHub traffic and referrers:** `gh api repos/octoverse-id/octonomy-php/traffic/views`, then
