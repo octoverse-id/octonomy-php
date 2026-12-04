@@ -36,9 +36,9 @@
 #   * status, which scripts/octonomy-dev-server runs to decide whether it may boot
 #   * exit 3 from `up` when the server answered but not as a conforming one would
 #     (contract_fail), which scripts/contract-drift.sh reports as drift
-#   * the server's port is published on 127.0.0.1 only, and Postgres keeps its
-#     data on a tmpfs, so no Docker volume is ever created (#82). Both are fixes
-#     to shared parts, so offer them upstream.
+#   * the server's port is published on 127.0.0.1 only, and the pinned Postgres
+#     keeps its data on a tmpfs, so it creates no Docker volume (#82). Both are
+#     fixes to shared parts, so offer them upstream.
 
 set -eu
 
@@ -71,7 +71,20 @@ HARNESS_IMAGE="${OCTONOMY_HARNESS_IMAGE:-ghcr.io/octoverse-id/octonomy:3.2.1@sha
 # Postgres is pinned the same way, for the same reason: `postgres:16` moves on
 # every 16.x patch, and a database that changes underneath a green run is still
 # a run nobody can reproduce. Both pins are enforced by require_pinned_images.
-POSTGRES_IMAGE="${OCTONOMY_HARNESS_POSTGRES_IMAGE:-postgres:16@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d}"
+POSTGRES_PIN="postgres:16@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d"
+POSTGRES_IMAGE="${OCTONOMY_HARNESS_POSTGRES_IMAGE:-$POSTGRES_PIN}"
+# Where the pin keeps its data, which its image declares a VOLUME. The pin gets a
+# tmpfs there (#82): without a mount of its own, Docker creates an anonymous
+# volume that outlives the container, so every boot would leave one behind,
+# after `down` and just as much after a run killed before it could tear down.
+# Nothing restarts the database container, so its data never needs to outlive
+# it. Moving the pin means checking this path too: postgres:18 declares
+# /var/lib/postgresql instead, and refuses to start with this one mounted, so a
+# stale path fails the boot loudly rather than leaking. An override of
+# OCTONOMY_HARNESS_POSTGRES_IMAGE gets no tmpfs and keeps Docker's default: its
+# data path is not known here, and an empty tmpfs would hide any file a custom
+# image ships under it.
+POSTGRES_PIN_DATA=/var/lib/postgresql/data
 
 # Not upstream's `octonomy-harness`: `up` begins by force-removing every
 # container under its prefix, so sharing one would make booting this harness
@@ -316,22 +329,6 @@ container_exists() {
 # Every Octonomy container -- the two one-shots and the long-running app -- gets
 # the same settings environment. Divergence here is how a `manage.py check` that
 # passes in the mint container fails in the app container.
-# Prints `--tmpfs <path>` for every path the Postgres image declares a VOLUME
-# (#82). Without a mount of its own there, Docker creates an anonymous volume
-# that outlives the container, so every boot would leave one behind: after
-# `down`, and just as much after a run killed before it could tear down. The
-# paths come from the image, not from here, because they move between majors:
-# postgres:16 declares /var/lib/postgresql/data, while postgres:18 declares
-# /var/lib/postgresql and refuses to start with the old path mounted. Nothing
-# restarts the database container, so its data never needs to outlive it.
-postgres_tmpfs_args() {
-    docker image inspect "$POSTGRES_IMAGE" >/dev/null 2>&1 ||
-        docker pull -q "$POSTGRES_IMAGE" >/dev/null ||
-        fail "could not pull ${POSTGRES_IMAGE}"
-    docker image inspect -f '{{range $path, $v := .Config.Volumes}}--tmpfs {{$path}} {{end}}' "$POSTGRES_IMAGE" ||
-        fail "could not read the volumes ${POSTGRES_IMAGE} declares"
-}
-
 octonomy_env_args() {
     printf '%s\n' \
         "-e" "DJANGO_SECRET_KEY=${SECRET_KEY}" \
@@ -902,8 +899,8 @@ assert_corpus() {
 # --- Commands ------------------------------------------------------------------
 
 # Removes both containers and the network, ignoring what is already gone.
-# Deliberately without -v. The database creates no volume to remove (see
-# postgres_tmpfs_args), and these names are all that identifies a
+# Deliberately without -v. The pinned database creates no volume to remove (see
+# POSTGRES_PIN_DATA), and these names are all that identifies a
 # container here, so -v would also destroy the data of an unrelated container
 # that happened to carry one of them (#82).
 remove_containers() {
@@ -972,13 +969,16 @@ cmd_up() {
     log "using image ${HARNESS_IMAGE}"
     docker network create "$NET" >/dev/null || fail "could not create the docker network ${NET}"
 
-    # Assigned first, so that set -e stops the boot if the image's volumes
-    # cannot be read, rather than starting Postgres without its tmpfs.
-    PG_TMPFS_ARGS="$(postgres_tmpfs_args)"
+    # The pin's data on a tmpfs, an override's where Docker puts it: see
+    # POSTGRES_PIN_DATA.
+    if [ "$POSTGRES_IMAGE" = "$POSTGRES_PIN" ]; then
+        set -- --tmpfs "$POSTGRES_PIN_DATA"
+    else
+        set --
+    fi
     log "starting Postgres"
-    # shellcheck disable=SC2086 # deliberate word splitting of the tmpfs flag list
     docker run -d --name "$DB" --network "$NET" \
-        $PG_TMPFS_ARGS \
+        "$@" \
         -e "POSTGRES_DB=${PG_DB}" \
         -e "POSTGRES_USER=${PG_USER}" \
         -e "POSTGRES_PASSWORD=${PG_PASSWORD}" \

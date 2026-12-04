@@ -208,9 +208,10 @@ jobs:
       - name: Boot the dev server
         working-directory: ${{ runner.temp }}/consumer
         run: vendor/bin/octonomy-dev-server up
-      # A bare -p publishes on every interface; the harness publishes on loopback alone. And Postgres
-      # keeps its data on a tmpfs, so neither container mounts a volume (#82).
-      - name: It listens on 127.0.0.1 only, and mounts no volume
+      # A bare -p publishes on every interface; the harness publishes on loopback alone. And the pinned
+      # Postgres keeps its data on a tmpfs, so neither container mounts a volume (#82). Asking the
+      # filesystem under PGDATA checks the tmpfs itself, wherever the pin puts it.
+      - name: It listens on 127.0.0.1 only, and keeps its database in memory
         run: |
           ports=$(docker port octonomy-php-dev-server-app)
           printf '%s\n' "$ports"
@@ -225,6 +226,9 @@ jobs:
             echo "::error::a dev-server container mounts a volume"
             exit 1
           fi
+          pgdata_fs=$(docker exec octonomy-php-dev-server-db sh -c 'stat -f -c %T "$PGDATA"')
+          echo "PGDATA is on: $pgdata_fs"
+          test "$pgdata_fs" = tmpfs
       # The same masking as the integration job: the dev server mints real bearer tokens too.
       - name: Mask dev-server credentials
         working-directory: ${{ runner.temp }}/consumer
