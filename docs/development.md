@@ -76,11 +76,14 @@ Docker and curl.
 ```bash
 make harness-up         # boot, migrate, mint tokens, seed, write .octonomy-harness.env
 make test-integration   # sources .octonomy-harness.env, runs --testsuite integration
-make harness-down       # remove the containers, the network, and the env file
+make harness-down       # remove the containers and their volumes, the network, and the env file
 make harness-logs       # dump container logs when a boot or a test fails
 ```
 
-`harness-up` takes about a minute warm; the first run also pulls the images. It fails, with container
+`harness-up` takes about a minute warm; the first run also pulls the images. It publishes the server
+on `127.0.0.1` only, never on another interface, and removing a container removes the database's
+volume with it, so a boot and teardown leave nothing behind
+([#82](https://github.com/octoverse-id/octonomy-php/issues/82)). It fails, with container
 logs, unless the environment is genuinely usable: namespaced writes return 201 and persist their
 namespace, each exact merchant grant is refused outside its own namespace, and every seeded partition
 reads back with exactly the rows it was given. Overrides must use only `A-Z a-z 0-9 . _ -`, because they

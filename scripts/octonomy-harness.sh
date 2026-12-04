@@ -13,7 +13,8 @@
 # Usage:
 #   scripts/octonomy-harness.sh up      # boot, verify, seed, write the env file
 #                                       # (exit 3: the server answered off-contract)
-#   scripts/octonomy-harness.sh down    # tear down containers, network, env file
+#   scripts/octonomy-harness.sh down    # tear down containers and their volumes,
+#                                       # network, env file
 #   scripts/octonomy-harness.sh logs    # dump container logs
 #   scripts/octonomy-harness.sh env     # print the env file path
 #   scripts/octonomy-harness.sh status  # exit 0 up, 1 down, 2 held by another env file
@@ -36,6 +37,9 @@
 #   * status, which scripts/octonomy-dev-server runs to decide whether it may boot
 #   * exit 3 from `up` when the server answered but not as a conforming one would
 #     (contract_fail), which scripts/contract-drift.sh reports as drift
+#   * the server's port is published on 127.0.0.1 only, and removing a container
+#     removes its anonymous volumes (#82). Both are fixes to shared parts, so
+#     offer them upstream.
 
 set -eu
 
@@ -882,10 +886,19 @@ assert_corpus() {
 
 # --- Commands ------------------------------------------------------------------
 
-cmd_down() {
-    docker rm -f "$APP" >/dev/null 2>&1 || true
-    docker rm -f "$DB" >/dev/null 2>&1 || true
+# Removes both containers and the network, ignoring what is already gone. -v
+# removes a container's anonymous volumes with it: the Postgres image declares
+# VOLUME /var/lib/postgresql/data, so without it every boot-and-teardown cycle
+# would leave a volume that nothing names or labels (#82). -v never removes a
+# named volume, nor one another container still uses.
+remove_containers() {
+    docker rm -f -v "$APP" >/dev/null 2>&1 || true
+    docker rm -f -v "$DB" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
+}
+
+cmd_down() {
+    remove_containers
     rm -f "$ENV_FILE"
     log "torn down"
 }
@@ -939,9 +952,7 @@ cmd_up() {
 
     # Idempotent: a previous interrupted run leaves containers behind, and
     # `docker run --name` fails on a name clash rather than reusing it.
-    docker rm -f "$APP" >/dev/null 2>&1 || true
-    docker rm -f "$DB" >/dev/null 2>&1 || true
-    docker network rm "$NET" >/dev/null 2>&1 || true
+    remove_containers
 
     log "using image ${HARNESS_IMAGE}"
     docker network create "$NET" >/dev/null || fail "could not create the docker network ${NET}"
@@ -982,11 +993,15 @@ cmd_up() {
             --namespace-type "$NAMESPACE_TYPE" --namespace-id "$NAMESPACE_B_ID"
     )"
 
-    log "starting Octonomy on port ${PORT}"
+    # Published on 127.0.0.1 only (#82). A bare -p binds every interface, which
+    # would put a seeded server and its unauthenticated health probes on the
+    # network for as long as it runs. Every client the env file serves reaches
+    # it through BASE_URL, which is 127.0.0.1 already.
+    log "starting Octonomy on 127.0.0.1:${PORT}"
     # shellcheck disable=SC2046 # deliberate word splitting of the env flag list
     docker run -d --name "$APP" --network "$NET" \
         $(octonomy_env_args) \
-        -p "${PORT}:8000" \
+        -p "127.0.0.1:${PORT}:8000" \
         "$HARNESS_IMAGE" >/dev/null ||
         fail "could not start the Octonomy container on port ${PORT}: if Docker says the port is already allocated, set OCTONOMY_HARNESS_PORT to a free one"
     wait_for_ready

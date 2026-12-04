@@ -279,9 +279,10 @@ final class DevServerTest extends TestCase
 
         self::assertSame(0, $code);
         self::assertFileDoesNotExist($this->work . '/dev.env');
+        // -v takes each container's anonymous volumes with it, the database's in particular (#82).
         self::assertSame([
-            'rm -f octonomy-php-dev-server-app',
-            'rm -f octonomy-php-dev-server-db',
+            'rm -f -v octonomy-php-dev-server-app',
+            'rm -f -v octonomy-php-dev-server-db',
             'network rm octonomy-php-dev-server-net',
         ], $this->dockerCalls());
     }
