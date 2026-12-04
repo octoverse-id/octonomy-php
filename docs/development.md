@@ -385,7 +385,9 @@ server answers with, as Guzzle does by default. The measurements are external an
 The clock starts at `composer require` in an empty directory and stops when the quickstart prints its
 first tag. **Warm** means the Postgres and Octonomy images the dev server pins are already pulled;
 **cold** means neither is. Nothing else differs between them: Composer's cache is left as it is. Both
-readings come from PHP's `hrtime()`, a monotonic clock that a wall-clock correction cannot move.
+readings come from PHP's `hrtime()`, a monotonic clock that a wall-clock correction cannot move. The
+TTHW is printed in tenths of a second, rounded down, so it reads under two minutes exactly when the
+run was.
 
 The run boots a dev server of its own, under a random name no other run shares, so it never reuses a
 running server and its teardown removes nothing but its own. It listens on `OCTONOMY_HARNESS_PORT`,
@@ -408,7 +410,7 @@ suffix=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
 [ ${#suffix} -eq 12 ] || { echo "could not read a random suffix" >&2; exit 1; }
 export OCTONOMY_HARNESS_PORT=$port OCTONOMY_HARNESS_PREFIX="octonomy-tthw-$suffix"
 export COMPOSER=composer.json COMPOSER_VENDOR_DIR=vendor COMPOSER_BIN_DIR=vendor/bin
-now() { php -r 'echo intdiv(hrtime(true), 1000000000);'; }
+now() { php -r 'echo hrtime(true);'; }    # nanoseconds, on a monotonic clock
 mkdir tthw                # refuses a directory that already exists
 cd ./tthw                 # ./ so that CDPATH cannot pick another tthw
 start=$(now)
@@ -427,7 +429,8 @@ trap teardown EXIT
 vendor/bin/octonomy-dev-server run examples/quickstart.php | {
   IFS= read -r first
   end=$(now)
-  echo $(( end - start )) > elapsed
+  ns=$(( end - start ))
+  printf '%d.%d\n' $(( ns / 1000000000 )) $(( ns % 1000000000 / 100000000 )) > elapsed
   cat >/dev/null
   case $first in
     "merchant:acme "*"-> tag 'featured' created") ;;
