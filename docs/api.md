@@ -135,9 +135,19 @@ need `audit:read`; every other read method needs `tags:read`, and mutating metho
 | `health()->live()` | GET | `/health/live`, at `base_url`, outside `/api/{version}` |
 | `health()->ready()` | GET | `/health/ready`, at `base_url`, outside `/api/{version}` |
 
-Every id and resource type in a path is percent-encoded as one segment, so `a/b` is sent as `a%2Fb`. A
-type or id that is exactly `.` or `..`, which the server accepts, is sent as `%2E` or `%2E%2E`: left as
-it is, libcurl would remove it as a dot segment and send the request to another endpoint. libcurl
+Every id and resource type in a path is percent-encoded as one segment, so `a/b` is sent as `a%2Fb`.
+The server cannot route that segment, though. It decodes `%2F` back to `/` before matching a route,
+and no route accepts a `/` inside an id. Of the ids the SDK puts in a path, only a resource id is the
+caller's own: the others are UUIDs the server assigned, and a resource type is a slug. An assignment
+carries the resource id in its body, where the server accepts a `/`. After that, `resources()`
+cannot reach the resource: its `listTags()` and `listAuditLogs()` answer 404 and throw
+`NotFoundException` (seen on server 3.2.1). So does `replaceTags()`, which sends to the same route as
+`listTags()`. What carries the id in a query or a body still works: `auditLogs()->list()` filtered
+by `resourceType` and `resourceId`, and `assignments()->remove()`. The tag's `listResources()` still
+lists the resource among the tag's. A
+type or id that is exactly `.` or `..`, which the server's routes accept, is sent as `%2E` or
+`%2E%2E`: left as it is, libcurl would remove it as a dot segment and send the request to another
+endpoint. libcurl
 8.13.0 and later removes the encoded form as well, so the client the SDK builds sets
 `CURLOPT_PATH_AS_IS` on each cURL handle and sends the path as written (#64). Your own `http_client`
 has to keep it as written itself ([README](../README.md#http-client)). A proxy in front of the server

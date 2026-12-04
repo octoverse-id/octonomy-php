@@ -9,8 +9,11 @@ composer install
 make test
 ```
 
-Requires PHP 8.2+. Guzzle is the only runtime dependency that ships code, beside the PSR HTTP interface
-packages it implements; dev tools (PHPUnit, PHPStan, php-cs-fixer) are installed via `composer install`.
+Developing `main` requires PHP 8.2+. `make php74` checks in Docker that `main` still downgrades to PHP
+7.4 ([The PHP 7.4 line](#the-php-74-line)). The 1.x line itself lives on `support/php7.4`, with CI of
+its own. Guzzle is the
+only direct runtime dependency that ships code, beside the PSR HTTP interface packages it implements; dev
+tools (PHPUnit, PHPStan, php-cs-fixer) are installed via `composer install`.
 
 ## Quality gates
 
