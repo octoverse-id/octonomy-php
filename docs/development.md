@@ -358,6 +358,135 @@ A new example also needs a row in [`guide.md`](guide.md)'s table: `GuideTest` fa
 every `examples/*.php`, and fails on any link in the guide whose file or heading is gone, or on PHP or
 YAML outside its testing and framework sections, where it would duplicate an example.
 
+## DX targets
+
+What a developer meets on the way to a first call, written down as targets
+([#34](https://github.com/octoverse-id/octonomy-php/issues/34)) so that a later DX review measures
+against numbers rather than an opinion. They are targets, not claims. The release DX check
+([release.md](release.md#cutting-a-release), step 8) measures them, and each row says how.
+
+| Target | Value | Measured as |
+| --- | --- | --- |
+| Time to hello world (TTHW), warm | under 2 minutes | [the protocol below](#timing-the-first-call), with both images already pulled |
+| TTHW, cold | recorded, never judged | the same protocol with neither image present, whenever a machine is in that state anyway. Pulling the images dominates, and depends on the connection |
+| Steps to a first call | 2 | the commands a reader types in an empty directory, outside any Composer project, with Docker running: `composer require octoverse-id/octonomy-php`, then `vendor/bin/octonomy-dev-server run examples/quickstart.php`, with no file to write and no variable to set |
+| Error messages with a fix | 10 of 10 | [the ten failures below](#the-ten-failures), each triggered once: a message counts when it carries a `Fix:` sentence, as `Internal\ErrorMessage`'s formula requires |
+| Runnable examples | 9 of 9 | every `examples/*.php` exits 0 twice in a row against one dev server, as CI's `dev-server` job runs them |
+| Resource group coverage | 8 of 8 | [the eight groups below](#resource-groups), each with an SDK method for every operation listed for it, as [`api.md`](api.md) maps them, and its example |
+| Discovery: the server's README links this SDK | yes | the `README.md` on `octoverse-id/octonomy`'s default branch links `https://github.com/octoverse-id/octonomy-php` ([#12](https://github.com/octoverse-id/octonomy-php/issues/12)) |
+| Discovery: repository topics and homepage | yes | `gh repo view octoverse-id/octonomy-php --json repositoryTopics,homepageUrl` shows at least one topic and a homepage (#12) |
+| Platform | macOS, Linux and WSL | the README says so where a reader installs, and says that Windows without WSL is not supported |
+
+No telemetry ships in the client, so none of these comes from users' machines. An SDK that phones home
+is a reason not to adopt it, and opt-in telemetry in a server-side library reports almost nothing.
+`src/` makes only the requests its caller calls it for, each to the `base_url` the caller configured,
+through the HTTP client it was given or the one it built. The one it builds follows a redirect the
+server answers with, as Guzzle does by default. The measurements are external and periodic instead.
+
+### Timing the first call
+
+The clock starts at `composer require` in an empty directory and stops when the quickstart prints its
+first tag. **Warm** means the Postgres and Octonomy images the dev server pins are already pulled;
+**cold** means neither is. Nothing else differs between them: Composer's cache is left as it is. Both
+readings come from PHP's `hrtime()`, a monotonic clock that a wall-clock correction cannot move. The
+TTHW is printed in tenths of a second, rounded down, so it reads under two minutes exactly when the
+run was.
+
+The run boots a dev server of its own, under a random name no other run shares, so it never reuses a
+running server and its teardown removes nothing but its own. It listens on `OCTONOMY_HARNESS_PORT`,
+8090 unless you set another free port, and clears every other `OCTONOMY_HARNESS_*` variable it
+inherits, so it boots the pinned images and keeps its env file under its own `vendor/`. It pins
+Composer's manifest, `vendor/` and `vendor/bin` to its own directory, which no inherited variable
+or global Composer config can then move, and names that directory as Composer's working directory,
+so Composer never looks for a project in a parent directory.
+Save the script as `tthw.sh` and pass the exact version measured: the release under check, such as
+`bash tthw.sh 2.0.0` or `bash tthw.sh 1.0.1`, or before the first release `dev-main` (2.x) or
+`dev-support/php7.4` (1.x). Run it as a script: pasted into an interactive shell, `set -e` would
+close the shell on a failure.
+
+```bash
+set -euo pipefail
+VERSION=${1:?usage: bash tthw.sh <version>}
+port=${OCTONOMY_HARNESS_PORT:-8090}
+for name in $(compgen -v OCTONOMY_HARNESS_); do unset "$name"; done
+suffix=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+[ ${#suffix} -eq 12 ] || { echo "could not read a random suffix" >&2; exit 1; }
+export OCTONOMY_HARNESS_PORT=$port OCTONOMY_HARNESS_PREFIX="octonomy-tthw-$suffix"
+export COMPOSER=composer.json COMPOSER_VENDOR_DIR=vendor COMPOSER_BIN_DIR=vendor/bin
+now() { php -r 'echo hrtime(true);'; }    # nanoseconds, on a monotonic clock
+mkdir tthw                # refuses a directory that already exists
+cd ./tthw                 # ./ so that CDPATH cannot pick another tthw
+start=$(now)
+# --working-dir stops a global use-parent-dir from sending the require to a parent project
+composer require --working-dir "$PWD" --no-interaction --quiet "octoverse-id/octonomy-php:$VERSION"
+teardown() {
+  vendor/bin/octonomy-dev-server down >/dev/null 2>&1 || true
+  # down ignores Docker's errors, so look for what it should have removed
+  if left=$(docker ps -aq --filter "name=$OCTONOMY_HARNESS_PREFIX") && [ -z "$left" ] &&
+    left=$(docker network ls -q --filter "name=$OCTONOMY_HARNESS_PREFIX") && [ -z "$left" ]; then
+    return
+  fi
+  echo "teardown failed: remove the containers and network named $OCTONOMY_HARNESS_PREFIX-*" >&2
+}
+trap teardown EXIT
+vendor/bin/octonomy-dev-server run examples/quickstart.php | {
+  IFS= read -r first
+  end=$(now)
+  ns=$(( end - start ))
+  printf '%d.%d\n' $(( ns / 1000000000 )) $(( ns % 1000000000 / 100000000 )) > elapsed
+  cat >/dev/null
+  case $first in
+    "merchant:acme "*"-> tag 'featured' created") ;;
+    *) echo "not a sample: the quickstart printed: $first" >&2; exit 1 ;;
+  esac
+}
+elapsed=$(cat elapsed)
+echo "TTHW ${elapsed}s for octoverse-id/octonomy-php:$VERSION"
+```
+
+A run that fails anywhere, or whose quickstart does not start with a new tag, prints no TTHW. The
+teardown runs on exit, after the TTHW line, so a teardown that fails leaves the sample valid. It
+checks Docker for anything left under the run's name, and says what to remove if it finds any. Record each sample with the version, the operating system it
+ran on (macOS, Linux or WSL), and whether it was warm or cold.
+
+### The ten failures
+
+These are the ten failures whose messages, before
+[#17](https://github.com/octoverse-id/octonomy-php/issues/17), stated the problem and no fix. Each one
+starts from a valid configuration (`base_url`, `token` and `tenant_id`) and changes one thing. The first
+seven fail in `new Client(...)`. The last three fail in `$client->tags()->list()`:
+
+1. no `token`
+2. no `base_url`
+3. no `tenant_id`
+4. a `base_url` that is not an absolute URL: `octonomy.example.com`
+5. an `http_client` that is not a PSR-18 client: a `\stdClass`
+6. a string option given another type: a `user_agent` of `42`
+7. a number option given another type: a `timeout` of `'soon'`
+8. an HTTP client that fails to send: an `http_client` whose `sendRequest()` throws a PSR-18
+   `NetworkExceptionInterface`, as a client that cannot reach the server does
+9. a 2xx answer whose body is not JSON: an `http_client` that answers `200` with
+   `Content-Type: text/html` and an HTML body
+10. a non-2xx answer: an `http_client` that answers with the response captured in
+    `resources/fixtures/v2/errors/forbidden.json`
+
+### Resource groups
+
+The vendored `openapi-v2.yaml` has 27 operations under `/api/v2`. Each one falls in exactly one of the
+first seven groups, by the first segment of its path. The health probes, outside `/api`, are the
+eighth:
+
+| Group | Operations | Example |
+| --- | --- | --- |
+| Vocabularies | the five on `/vocabularies` and `/vocabularies/{id}` | [`vocabularies.php`](../examples/vocabularies.php) |
+| Tags | the five on `/tags` and `/tags/{id}`, and `GET` on `/tags/{id}/aliases`, `/tags/{id}/resources` and `/tags/{id}/audit-logs` | [`tags.php`](../examples/tags.php) |
+| Tag aliases | the five on `/tag-aliases` and `/tag-aliases/{id}` | [`aliases.php`](../examples/aliases.php) |
+| Tag resolution | `GET /tag-resolution` | [`resolution.php`](../examples/resolution.php) |
+| Tag assignments | `POST` and `DELETE` on `/tag-assignments`, and `POST` on `/tag-assignments/bulk-assign` and `/tag-assignments/bulk-remove` | [`assignments.php`](../examples/assignments.php) |
+| Resource tags | `GET` and `POST` on `/resources/{type}/{id}/tags`, and `GET` on `/resources/{type}/{id}/audit-logs` | [`resource-tags.php`](../examples/resource-tags.php) |
+| Audit logs | `GET /audit-logs` | [`audit-logs.php`](../examples/audit-logs.php) |
+| Health | `GET /health/live` and `GET /health/ready` | [`health.php`](../examples/health.php) |
+
 ## Keeping the contract current
 
 `docs/openapi.yaml` (v1) and `docs/openapi-v2.yaml` (v2) are vendored from the Octonomy server at the
