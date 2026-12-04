@@ -65,7 +65,54 @@ mode, which fails if `CHANGELOG.md` has no release heading. All must pass.
    ```bash
    composer show octoverse-id/octonomy-php --all | grep versions
    ```
-8. Close the milestone/issue and delete the release branch.
+8. **Run the DX check.** It is required for every release, and it never blocks one. The SDK ships no
+   telemetry, so this is how the project learns how adoption is going.
+   [development.md](https://github.com/octoverse-id/octonomy-php/blob/main/docs/development.md#dx-targets)
+   on `main` defines each DX target and how to measure it. Post the results as a comment on the
+   release PR, headed `DX check v<version>`.
+
+   "The previous release" below is the previous release of either line, since Packagist counts the
+   package as a whole and the issues are the repository's. The first release has none: its check
+   records the totals as the baseline, and the issues opened since the repository was created.
+   - **Packagist installs:** `downloads.total` from
+     `curl -fsS https://packagist.org/packages/octoverse-id/octonomy-php.json | jq -n -e 'input | .package.downloads.total | numbers'`,
+     with the UTC time it was read, and its difference from the previous DX check's total. Read it
+     as soon as Packagist lists this version. The difference covers the time between the two reads,
+     not between the two releases, so give both times. When the command prints no number and exits
+     non-zero, record the installs as unavailable, never as 0. The difference is unavailable whenever
+     either total is; the next check still records its own total.
+   - **GitHub traffic and referrers:** `gh api repos/octoverse-id/octonomy-php/traffic/views`, then
+     the same for `traffic/clones` and `traffic/popular/referrers`. GitHub keeps 14 days only, so
+     say how much of the time since the previous release they cover.
+   - **Recurring themes** in the issues and Discussions opened since the previous release was
+     published. List the issues, every page and no pull requests, with
+     ```bash
+     gh api --paginate 'repos/octoverse-id/octonomy-php/issues?state=all&per_page=100' \
+       --jq '.[] | select(.pull_request | not)
+             | select(.created_at >= "<from>" and .created_at < "<to>") | "#\(.number) \(.title)"'
+     ```
+     where `<to>` is this release's `publishedAt` and `<from>` the previous release's, each read with
+     `gh release view v<version> --json publishedAt -q .publishedAt`. On the first release `<from>`
+     is empty, which takes every issue before it. Full timestamps keep the windows apart, even for two
+     releases on one day. List the Discussions in the same window, which is empty while they are
+     disabled, with
+     ```bash
+     gh api graphql --paginate -f query='query($endCursor: String) { repository(owner: "octoverse-id",
+       name: "octonomy-php") { discussions(first: 100, after: $endCursor) { nodes { number title
+       createdAt } pageInfo { hasNextPage endCursor } } } }' \
+       --jq '.data.repository.discussions.nodes[]
+             | select(.createdAt >= "<from>" and .createdAt < "<to>") | "#\(.number) \(.title)"'
+     ```
+   - **Warm TTHW**, timed with the protocol for this exact version (`bash tthw.sh <version>`), with
+     the operating system it ran on.
+   - **Every target with a value**, met or missed, with its number. Measure it on this release's
+     tag, not on `main`: its examples, its `api.md` and its error messages. Count the steps to a first
+     call on a PHP that installs this line with a bare `composer require`: 8.2 or later for 2.x, 7.4
+     to 8.1 for 1.x. Record a cold TTHW too when one was timed. It has no value to meet, so it is
+     never met or missed.
+
+   A missed target is not a reason to hold the release. It becomes an issue labelled `dx`.
+9. Close the milestone/issue and delete the release branch.
 
 ## The release-line guard
 
