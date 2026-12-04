@@ -82,9 +82,11 @@ make harness-logs       # dump container logs when a boot or a test fails
 
 `harness-up` takes about a minute warm; the first run also pulls the images. It publishes the server
 on `127.0.0.1` only, and Postgres keeps its data on a tmpfs, so no Docker volume is ever created and
-`down` leaves nothing behind ([#82](https://github.com/octoverse-id/octonomy-php/issues/82)). Docker
-Engine before 28.0 still lets a host on the same L2 segment reach a port published on localhost
-([moby/moby#45610](https://github.com/moby/moby/issues/45610)). It fails, with container
+`down` leaves nothing behind ([#82](https://github.com/octoverse-id/octonomy-php/issues/82)). The
+tmpfs goes wherever the Postgres image declares a volume, which moves between majors. Docker Engine
+before 28.0, or a daemon with `allow-direct-routing`, still lets another host on the network reach a
+port published on localhost ([moby/moby#45610](https://github.com/moby/moby/issues/45610)). It fails,
+with container
 logs, unless the environment is genuinely usable: namespaced writes return 201 and persist their
 namespace, each exact merchant grant is refused outside its own namespace, and every seeded partition
 reads back with exactly the rows it was given. Overrides must use only `A-Z a-z 0-9 . _ -`, because they

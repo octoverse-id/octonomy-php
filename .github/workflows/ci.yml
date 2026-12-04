@@ -273,8 +273,11 @@ jobs:
           networks=$(docker network ls -q --filter name=octonomy-php-dev-server)
           test -z "$networks"
           test ! -e vendor/octoverse-id/octonomy-php/.octonomy-dev-server.env
+          # On a hosted runner nothing else creates a volume during this job, so a new one is the
+          # dev server's. The mount check after the boot names the cause; this is the end result.
           docker volume ls -q > "$RUNNER_TEMP/volumes-after.raw"
-          sort "$RUNNER_TEMP/volumes-after.raw" | comm -13 "$RUNNER_TEMP/volumes-before" - > "$RUNNER_TEMP/volumes-left"
+          sort "$RUNNER_TEMP/volumes-after.raw" > "$RUNNER_TEMP/volumes-after"
+          comm -13 "$RUNNER_TEMP/volumes-before" "$RUNNER_TEMP/volumes-after" > "$RUNNER_TEMP/volumes-left"
           if test -s "$RUNNER_TEMP/volumes-left"; then
             echo "::error::the dev server left these volumes: $(tr '\n' ' ' < "$RUNNER_TEMP/volumes-left")"
             exit 1

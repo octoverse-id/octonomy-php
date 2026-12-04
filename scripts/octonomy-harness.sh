@@ -316,6 +316,22 @@ container_exists() {
 # Every Octonomy container -- the two one-shots and the long-running app -- gets
 # the same settings environment. Divergence here is how a `manage.py check` that
 # passes in the mint container fails in the app container.
+# Prints `--tmpfs <path>` for every path the Postgres image declares a VOLUME
+# (#82). Without a mount of its own there, Docker creates an anonymous volume
+# that outlives the container, so every boot would leave one behind: after
+# `down`, and just as much after a run killed before it could tear down. The
+# paths come from the image, not from here, because they move between majors:
+# postgres:16 declares /var/lib/postgresql/data, while postgres:18 declares
+# /var/lib/postgresql and refuses to start with the old path mounted. Nothing
+# restarts the database container, so its data never needs to outlive it.
+postgres_tmpfs_args() {
+    docker image inspect "$POSTGRES_IMAGE" >/dev/null 2>&1 ||
+        docker pull -q "$POSTGRES_IMAGE" >/dev/null ||
+        fail "could not pull ${POSTGRES_IMAGE}"
+    docker image inspect -f '{{range $path, $v := .Config.Volumes}}--tmpfs {{$path}} {{end}}' "$POSTGRES_IMAGE" ||
+        fail "could not read the volumes ${POSTGRES_IMAGE} declares"
+}
+
 octonomy_env_args() {
     printf '%s\n' \
         "-e" "DJANGO_SECRET_KEY=${SECRET_KEY}" \
@@ -886,8 +902,8 @@ assert_corpus() {
 # --- Commands ------------------------------------------------------------------
 
 # Removes both containers and the network, ignoring what is already gone.
-# Deliberately without -v. The database creates no volume to remove (see the
-# --tmpfs at its docker run), and these names are all that identifies a
+# Deliberately without -v. The database creates no volume to remove (see
+# postgres_tmpfs_args), and these names are all that identifies a
 # container here, so -v would also destroy the data of an unrelated container
 # that happened to carry one of them (#82).
 remove_containers() {
@@ -956,16 +972,13 @@ cmd_up() {
     log "using image ${HARNESS_IMAGE}"
     docker network create "$NET" >/dev/null || fail "could not create the docker network ${NET}"
 
-    # The data directory is a tmpfs (#82). The image declares it a VOLUME, so
-    # without a mount of its own Docker would create an anonymous volume that
-    # outlives the container, and every boot would leave one behind: after
-    # `down`, and just as much after a run killed before it could tear down.
-    # Nothing restarts this container, so its data never needs to outlive it.
-    # /var/lib/postgresql/data is the pinned postgres:16's PGDATA and VOLUME; an
-    # OCTONOMY_HARNESS_POSTGRES_IMAGE declaring another path gets its volume back.
+    # Assigned first, so that set -e stops the boot if the image's volumes
+    # cannot be read, rather than starting Postgres without its tmpfs.
+    PG_TMPFS_ARGS="$(postgres_tmpfs_args)"
     log "starting Postgres"
+    # shellcheck disable=SC2086 # deliberate word splitting of the tmpfs flag list
     docker run -d --name "$DB" --network "$NET" \
-        --tmpfs /var/lib/postgresql/data \
+        $PG_TMPFS_ARGS \
         -e "POSTGRES_DB=${PG_DB}" \
         -e "POSTGRES_USER=${PG_USER}" \
         -e "POSTGRES_PASSWORD=${PG_PASSWORD}" \
