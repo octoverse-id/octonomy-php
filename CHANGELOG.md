@@ -86,8 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replace it rather than destroy that project's data and leave it holding rejected tokens.
   `examples/quickstart.php` finds its autoloader in a Composer install as well as a checkout, and the
   README documents the Docker prerequisite, teardown, and pointing the quickstart at your own
-  Octonomy (#13). The server is published on `127.0.0.1` only, and `down` removes the database's
-  volume with its container, so a boot and teardown leave nothing behind (#82).
+  Octonomy (#13). The server is published on `127.0.0.1` only, and its database lives on a tmpfs,
+  so no boot leaves a Docker volume behind (#82).
 - `walk()` beside every list method (`walk()` on the tags, vocabularies, aliases and audit-log services,
   `tags()->walkAliases()`, `walkResources()` and `walkAuditLogs()`, `resources()->walkTags()` and
   `walkAuditLogs()`), taking the same arguments and returning a lazy `\Generator` over every page,

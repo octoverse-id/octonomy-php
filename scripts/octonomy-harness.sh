@@ -13,8 +13,7 @@
 # Usage:
 #   scripts/octonomy-harness.sh up      # boot, verify, seed, write the env file
 #                                       # (exit 3: the server answered off-contract)
-#   scripts/octonomy-harness.sh down    # tear down containers and their volumes,
-#                                       # network, env file
+#   scripts/octonomy-harness.sh down    # tear down containers, network, env file
 #   scripts/octonomy-harness.sh logs    # dump container logs
 #   scripts/octonomy-harness.sh env     # print the env file path
 #   scripts/octonomy-harness.sh status  # exit 0 up, 1 down, 2 held by another env file
@@ -37,9 +36,9 @@
 #   * status, which scripts/octonomy-dev-server runs to decide whether it may boot
 #   * exit 3 from `up` when the server answered but not as a conforming one would
 #     (contract_fail), which scripts/contract-drift.sh reports as drift
-#   * the server's port is published on 127.0.0.1 only, and removing a container
-#     removes its anonymous volumes (#82). Both are fixes to shared parts, so
-#     offer them upstream.
+#   * the server's port is published on 127.0.0.1 only, and Postgres keeps its
+#     data on a tmpfs, so no Docker volume is ever created (#82). Both are fixes
+#     to shared parts, so offer them upstream.
 
 set -eu
 
@@ -886,14 +885,14 @@ assert_corpus() {
 
 # --- Commands ------------------------------------------------------------------
 
-# Removes both containers and the network, ignoring what is already gone. -v
-# removes a container's anonymous volumes with it: the Postgres image declares
-# VOLUME /var/lib/postgresql/data, so without it every boot-and-teardown cycle
-# would leave a volume that nothing names or labels (#82). -v never removes a
-# named volume, nor one another container still uses.
+# Removes both containers and the network, ignoring what is already gone.
+# Deliberately without -v. The database creates no volume to remove (see the
+# --tmpfs at its docker run), and these names are all that identifies a
+# container here, so -v would also destroy the data of an unrelated container
+# that happened to carry one of them (#82).
 remove_containers() {
-    docker rm -f -v "$APP" >/dev/null 2>&1 || true
-    docker rm -f -v "$DB" >/dev/null 2>&1 || true
+    docker rm -f "$APP" >/dev/null 2>&1 || true
+    docker rm -f "$DB" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
 }
 
@@ -957,8 +956,16 @@ cmd_up() {
     log "using image ${HARNESS_IMAGE}"
     docker network create "$NET" >/dev/null || fail "could not create the docker network ${NET}"
 
+    # The data directory is a tmpfs (#82). The image declares it a VOLUME, so
+    # without a mount of its own Docker would create an anonymous volume that
+    # outlives the container, and every boot would leave one behind: after
+    # `down`, and just as much after a run killed before it could tear down.
+    # Nothing restarts this container, so its data never needs to outlive it.
+    # /var/lib/postgresql/data is the pinned postgres:16's PGDATA and VOLUME; an
+    # OCTONOMY_HARNESS_POSTGRES_IMAGE declaring another path gets its volume back.
     log "starting Postgres"
     docker run -d --name "$DB" --network "$NET" \
+        --tmpfs /var/lib/postgresql/data \
         -e "POSTGRES_DB=${PG_DB}" \
         -e "POSTGRES_USER=${PG_USER}" \
         -e "POSTGRES_PASSWORD=${PG_PASSWORD}" \

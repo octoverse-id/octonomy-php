@@ -35,7 +35,7 @@ check: cs stan test release-line-guard release-line-guard-test contract-drift-te
 harness-up: ## Boot and seed the Octonomy container harness, writing .octonomy-harness.env
 	@scripts/octonomy-harness.sh up
 
-harness-down: ## Remove the harness containers and their volumes, network, and env file
+harness-down: ## Remove the harness containers, network, and env file
 	@scripts/octonomy-harness.sh down
 
 harness-logs: ## Dump the harness container logs

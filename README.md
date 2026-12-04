@@ -143,14 +143,17 @@ which is where `examples/quickstart.php` comes from in your project.
 | ------- | ---- |
 | `run <script> [args...]` | Boot unless running, then run a PHP script against the server |
 | `up` | Boot a fresh server: an empty database, then a small seeded corpus |
-| `down` | Remove its containers with the database's volume, its Docker network and its env file |
+| `down` | Remove its containers, its Docker network and its env file |
 | `logs` | Print the containers' logs, for a boot that failed |
 | `env` | Print the path of the env file holding its credentials |
 
-The server stays up between runs, keeping what each run wrote; **`down` tears it down**, and the next
-`run` or `up` starts from an empty database. It listens on `127.0.0.1:8000` and on no other interface:
-if that port is taken, as it is when you already run an Octonomy there, set `OCTONOMY_HARNESS_PORT` to
-a free one on the command that boots it.
+The server stays up between runs, keeping what each run wrote in memory; **`down` tears it down**,
+leaving no Docker volume behind, and the next `run` or `up` starts from an empty database. It listens
+on `127.0.0.1:8000` and no other interface, though Docker Engine before 28.0 lets a host on the same
+local network segment reach a port published on localhost
+([moby/moby#45610](https://github.com/moby/moby/issues/45610)). If that port is taken, as it is when
+you already run an Octonomy there, set `OCTONOMY_HARNESS_PORT` to a free one on the command that boots
+it.
 
 There is one dev server per Docker daemon, and the project that booted it holds its credentials. In
 another project, `run` and `up` refuse to replace it rather than destroy that project's data: run
