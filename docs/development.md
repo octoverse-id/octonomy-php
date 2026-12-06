@@ -80,7 +80,15 @@ make harness-down       # remove the containers, the network, and the env file
 make harness-logs       # dump container logs when a boot or a test fails
 ```
 
-`harness-up` takes about a minute warm; the first run also pulls the images. It fails, with container
+`harness-up` takes about a minute warm; the first run also pulls the images. It publishes the server
+on `127.0.0.1` only, and the pinned Postgres keeps its data on a tmpfs, so it creates no Docker volume
+and `down` leaves nothing behind ([#82](https://github.com/octoverse-id/octonomy-php/issues/82)). An
+`OCTONOMY_HARNESS_POSTGRES_IMAGE` override keeps the mounts its image declares, which for an official
+Postgres image is an anonymous volume per boot.
+Docker Engine before 28.0, or a daemon set up for
+[direct routing](https://docs.docker.com/engine/network/port-publishing/#direct-routing) to containers,
+still lets another host on the network reach a port published on localhost
+([moby/moby#45610](https://github.com/moby/moby/issues/45610)). It fails, with container
 logs, unless the environment is genuinely usable: namespaced writes return 201 and persist their
 namespace, each exact merchant grant is refused outside its own namespace, and every seeded partition
 reads back with exactly the rows it was given. Overrides must use only `A-Z a-z 0-9 . _ -`, because they
@@ -125,7 +133,9 @@ names of its own: containers prefixed `octonomy-php-dev-server` and the env file
 `.octonomy-dev-server.env` in the package directory, which here is the repository root. A script run
 through it writes, and the integration suite needs the corpus exactly as seeded, so the two never
 share a server, and `up` on one never removes the other. Both default to port 8000, so run them side
-by side with `OCTONOMY_HARNESS_PORT` set for one.
+by side with `OCTONOMY_HARNESS_PORT` set for one. Like the integration harness, the dev server listens
+on `127.0.0.1` only, and with the pinned Postgres it keeps its database in memory and leaves no volume
+behind.
 
 ```bash
 scripts/octonomy-dev-server run examples/quickstart.php   # or: composer exec octonomy-dev-server run ...
