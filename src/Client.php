@@ -38,7 +38,7 @@ final class Client
      * The SDK release. Single source of truth for the version, checked against
      * CHANGELOG.md by `make version-check`, and used in the default User-Agent.
      */
-    public const VERSION = '0.1.0';
+    public const VERSION = '1.0.0';
 
     /**
      * @readonly

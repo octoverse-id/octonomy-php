@@ -5,12 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+This is the changelog of the 1.x line, on `support/php7.4`; `main`'s is 2.x's. After `1.0.0` it records
+this line's own fixes.
+
 ## [Unreleased]
 
-This is the changelog of the 1.x line, on `support/php7.4`; `main`'s is 2.x's. The line's first release,
-`1.0.0`, carries everything below, generated for PHP 7.4 from `main` at `c1626d4` (#29): the classes and
-methods 2.x has, on PHP 7.4+ and Guzzle 7, with mutable models, and without the named arguments PHP 7.4
-lacks. After `1.0.0` this file records this line's own fixes.
+## [1.0.0] - 2026-12-06
+
+The first release of the 1.x line, beside `2.0.0` on `main`. It carries everything below, generated for
+PHP 7.4 from `main` at `c1626d4` (#29) and kept current with `main` since: the classes and methods 2.x
+has, on PHP 7.4+ and Guzzle 7, with mutable models, and without the named arguments PHP 7.4 lacks.
 
 ### Added
 - `Octoverse\Octonomy\Rector\FlagModelPropertyWriteRector`, an opt-in rule for Rector 2 that finds
@@ -255,4 +259,5 @@ lacks. After `1.0.0` this file records this line's own fixes.
   where it diverges from what the server sends (#21). The captured fixtures, which
   `Testing\FixtureClient` replays, come from the same release (#88).
 
-[Unreleased]: https://github.com/octoverse-id/octonomy-php/commits/support/php7.4
+[Unreleased]: https://github.com/octoverse-id/octonomy-php/compare/v1.0.0...support/php7.4
+[1.0.0]: https://github.com/octoverse-id/octonomy-php/releases/tag/v1.0.0
