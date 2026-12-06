@@ -92,7 +92,8 @@ lacks. After `1.0.0` this file records this line's own fixes.
   replace it rather than destroy that project's data and leave it holding rejected tokens.
   `examples/quickstart.php` finds its autoloader in a Composer install as well as a checkout, and the
   README documents the Docker prerequisite, teardown, and pointing the quickstart at your own
-  Octonomy (#13).
+  Octonomy (#13). The server is published on `127.0.0.1` only, and the pinned Postgres keeps its
+  data on a tmpfs, so a boot with the pinned images leaves no Docker volume behind (#82).
 - `walk()` beside every list method (`walk()` on the tags, vocabularies, aliases and audit-log services,
   `tags()->walkAliases()`, `walkResources()` and `walkAuditLogs()`, `resources()->walkTags()` and
   `walkAuditLogs()`), taking the same arguments and returning a lazy `\Generator` over every page,

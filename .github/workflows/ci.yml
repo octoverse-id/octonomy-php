@@ -151,9 +151,38 @@ jobs:
             $fake->assertSent("GET", "tags/t1");
             echo "FixtureClient answered GET tags/t1 with the captured tag \"{$slug}\" on PHP " . PHP_VERSION . "\n";
           '
+      # What the daemon holds before the boot, so the last step can tell whether the server left a
+      # volume behind (#82). Each docker query below is its own command or assignment, so a query
+      # that fails fails the step instead of reading as empty.
+      - name: Record Docker's volumes
+        run: |
+          docker volume ls -q > "$RUNNER_TEMP/volumes-before.raw"
+          sort "$RUNNER_TEMP/volumes-before.raw" > "$RUNNER_TEMP/volumes-before"
       - name: Boot the dev server
         working-directory: ${{ runner.temp }}/consumer
         run: vendor/bin/octonomy-dev-server up
+      # A bare -p publishes on every interface; the harness publishes on loopback alone. And the pinned
+      # Postgres keeps its data on a tmpfs, so neither container mounts a volume (#82). Asking the
+      # filesystem under PGDATA checks the tmpfs itself, wherever the pin puts it.
+      - name: It listens on 127.0.0.1 only, and keeps its database in memory
+        run: |
+          ports=$(docker port octonomy-php-dev-server-app)
+          printf '%s\n' "$ports"
+          test -n "$ports"
+          while IFS= read -r binding; do
+            case $binding in
+              *' -> 127.0.0.1:'*) ;;
+              *) echo "::error::the dev server is published beyond 127.0.0.1: $binding"; exit 1 ;;
+            esac
+          done <<< "$ports"
+          mounts=$(docker inspect -f '{{.Name}}: {{range .Mounts}}{{.Type}}:{{.Destination}} {{end}}' octonomy-php-dev-server-db octonomy-php-dev-server-app)
+          printf '%s\n' "$mounts"
+          case $mounts in
+            *' volume:'*) echo "::error::a dev-server container mounts a volume"; exit 1 ;;
+          esac
+          pgdata_fs=$(docker exec octonomy-php-dev-server-db sh -c 'stat -f -c %T "$PGDATA"')
+          echo "PGDATA is on: $pgdata_fs"
+          test "$pgdata_fs" = tmpfs
       - name: Mask dev-server credentials
         working-directory: ${{ runner.temp }}/consumer
         run: |
@@ -190,6 +219,17 @@ jobs:
       - name: Nothing is left behind
         working-directory: ${{ runner.temp }}/consumer
         run: |
-          test -z "$(docker ps -aq --filter name=octonomy-php-dev-server)"
-          test -z "$(docker network ls -q --filter name=octonomy-php-dev-server)"
+          containers=$(docker ps -aq --filter name=octonomy-php-dev-server)
+          test -z "$containers"
+          networks=$(docker network ls -q --filter name=octonomy-php-dev-server)
+          test -z "$networks"
           test ! -e vendor/octoverse-id/octonomy-php/.octonomy-dev-server.env
+          # On a hosted runner nothing else creates a volume during this job, so a new one is the
+          # dev server's. The mount check after the boot names the cause; this is the end result.
+          docker volume ls -q > "$RUNNER_TEMP/volumes-after.raw"
+          sort "$RUNNER_TEMP/volumes-after.raw" > "$RUNNER_TEMP/volumes-after"
+          comm -13 "$RUNNER_TEMP/volumes-before" "$RUNNER_TEMP/volumes-after" > "$RUNNER_TEMP/volumes-left"
+          if test -s "$RUNNER_TEMP/volumes-left"; then
+            echo "::error::the dev server left these volumes: $(tr '\n' ' ' < "$RUNNER_TEMP/volumes-left")"
+            exit 1
+          fi
