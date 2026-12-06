@@ -33,6 +33,9 @@
 #     never removes a Go harness running on the same machine
 #   * seed_corpus, which writes the rows the suites and fixture capture read
 #   * status, which scripts/octonomy-dev-server runs to decide whether it may boot
+#   * the server's port is published on 127.0.0.1 only, and the pinned Postgres
+#     keeps its data on a tmpfs, so it creates no Docker volume (#82). Both are
+#     fixes to shared parts, so offer them upstream.
 
 set -eu
 
@@ -65,7 +68,22 @@ HARNESS_IMAGE="${OCTONOMY_HARNESS_IMAGE:-ghcr.io/octoverse-id/octonomy:3.2.1@sha
 # Postgres is pinned the same way, for the same reason: `postgres:16` moves on
 # every 16.x patch, and a database that changes underneath a green run is still
 # a run nobody can reproduce. Both pins are enforced by require_pinned_images.
-POSTGRES_IMAGE="${OCTONOMY_HARNESS_POSTGRES_IMAGE:-postgres:16@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d}"
+POSTGRES_PIN="postgres:16@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d"
+POSTGRES_IMAGE="${OCTONOMY_HARNESS_POSTGRES_IMAGE:-$POSTGRES_PIN}"
+# Where the pin keeps its data, which its image declares a VOLUME. The pin gets a
+# tmpfs there (#82): without a mount of its own, Docker creates an anonymous
+# volume that outlives the container, so every boot would leave one behind,
+# after `down` and just as much after a run killed before it could tear down.
+# Nothing restarts the database container, so its data never needs to outlive
+# it. Moving the pin means updating this path and verifying it: postgres:18
+# declares /var/lib/postgresql instead, and refuses to start with this one
+# mounted. A stale path fails the boot loudly, but only after Docker has made
+# the image's own volume, which that failed boot leaves behind. CI's dev-server
+# job verifies the path by requiring PGDATA to be on a tmpfs. An override of
+# OCTONOMY_HARNESS_POSTGRES_IMAGE gets no tmpfs and keeps Docker's default: its
+# data path is not known here, and an empty tmpfs would hide any file a custom
+# image ships under it.
+POSTGRES_PIN_DATA=/var/lib/postgresql/data
 
 # Not upstream's `octonomy-harness`: `up` begins by force-removing every
 # container under its prefix, so sharing one would make booting this harness
@@ -804,10 +822,19 @@ assert_corpus() {
 
 # --- Commands ------------------------------------------------------------------
 
-cmd_down() {
+# Removes both containers and the network, ignoring what is already gone.
+# Deliberately without -v. The pinned database creates no volume to remove (see
+# POSTGRES_PIN_DATA), and these names are all that identifies a
+# container here, so -v would also destroy the data of an unrelated container
+# that happened to carry one of them (#82).
+remove_containers() {
     docker rm -f "$APP" >/dev/null 2>&1 || true
     docker rm -f "$DB" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
+}
+
+cmd_down() {
+    remove_containers
     rm -f "$ENV_FILE"
     log "torn down"
 }
@@ -861,15 +888,21 @@ cmd_up() {
 
     # Idempotent: a previous interrupted run leaves containers behind, and
     # `docker run --name` fails on a name clash rather than reusing it.
-    docker rm -f "$APP" >/dev/null 2>&1 || true
-    docker rm -f "$DB" >/dev/null 2>&1 || true
-    docker network rm "$NET" >/dev/null 2>&1 || true
+    remove_containers
 
     log "using image ${HARNESS_IMAGE}"
     docker network create "$NET" >/dev/null || fail "could not create the docker network ${NET}"
 
+    # The pin's data on a tmpfs, an override's where Docker puts it: see
+    # POSTGRES_PIN_DATA.
+    if [ "$POSTGRES_IMAGE" = "$POSTGRES_PIN" ]; then
+        set -- --tmpfs "$POSTGRES_PIN_DATA"
+    else
+        set --
+    fi
     log "starting Postgres"
     docker run -d --name "$DB" --network "$NET" \
+        "$@" \
         -e "POSTGRES_DB=${PG_DB}" \
         -e "POSTGRES_USER=${PG_USER}" \
         -e "POSTGRES_PASSWORD=${PG_PASSWORD}" \
@@ -904,11 +937,15 @@ cmd_up() {
             --namespace-type "$NAMESPACE_TYPE" --namespace-id "$NAMESPACE_B_ID"
     )"
 
-    log "starting Octonomy on port ${PORT}"
+    # Published on 127.0.0.1 only (#82). A bare -p binds every interface, which
+    # would put a seeded server and its unauthenticated health probes on the
+    # network for as long as it runs. Every client the env file serves reaches
+    # it through BASE_URL, which is 127.0.0.1 already.
+    log "starting Octonomy on 127.0.0.1:${PORT}"
     # shellcheck disable=SC2046 # deliberate word splitting of the env flag list
     docker run -d --name "$APP" --network "$NET" \
         $(octonomy_env_args) \
-        -p "${PORT}:8000" \
+        -p "127.0.0.1:${PORT}:8000" \
         "$HARNESS_IMAGE" >/dev/null ||
         fail "could not start the Octonomy container on port ${PORT}: if Docker says the port is already allocated, set OCTONOMY_HARNESS_PORT to a free one"
     wait_for_ready

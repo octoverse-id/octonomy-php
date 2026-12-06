@@ -145,10 +145,15 @@ which is where `examples/quickstart.php` comes from in your project.
 | `logs` | Print the containers' logs, for a boot that failed |
 | `env` | Print the path of the env file holding its credentials |
 
-The server stays up between runs, keeping what each run wrote; **`down` tears it down**, and the next
-`run` or `up` starts from an empty database. It listens on `127.0.0.1:8000`: if that port is taken, as
-it is when you already run an Octonomy there, set `OCTONOMY_HARNESS_PORT` to a free one on the command
-that boots it.
+The server stays up between runs, keeping what each run wrote in memory; **`down` tears it down**,
+leaving no Docker volume behind with the images it pins, and the next `run` or `up` starts from an
+empty database. Docker publishes it on `127.0.0.1:8000` only, never on your network interfaces. Two
+setups still let another host on your network reach it: Docker Engine before 28.0, which lets a host
+on the same network segment reach a port published on localhost
+([moby/moby#45610](https://github.com/moby/moby/issues/45610)), and a daemon set up for
+[direct routing](https://docs.docker.com/engine/network/port-publishing/#direct-routing) to
+containers. If port 8000 is taken, as it is when you already run an Octonomy there, set
+`OCTONOMY_HARNESS_PORT` to a free one on the command that boots it.
 
 There is one dev server per Docker daemon, and the project that booted it holds its credentials. In
 another project, `run` and `up` refuse to replace it rather than destroy that project's data: run
