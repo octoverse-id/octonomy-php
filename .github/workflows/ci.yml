@@ -216,16 +216,17 @@ jobs:
           ports=$(docker port octonomy-php-dev-server-app)
           printf '%s\n' "$ports"
           test -n "$ports"
-          if printf '%s\n' "$ports" | grep -v ' -> 127\.0\.0\.1:'; then
-            echo "::error::the dev server is published beyond 127.0.0.1"
-            exit 1
-          fi
+          while IFS= read -r binding; do
+            case $binding in
+              *' -> 127.0.0.1:'*) ;;
+              *) echo "::error::the dev server is published beyond 127.0.0.1: $binding"; exit 1 ;;
+            esac
+          done <<< "$ports"
           mounts=$(docker inspect -f '{{.Name}}: {{range .Mounts}}{{.Type}}:{{.Destination}} {{end}}' octonomy-php-dev-server-db octonomy-php-dev-server-app)
           printf '%s\n' "$mounts"
-          if printf '%s\n' "$mounts" | grep ' volume:'; then
-            echo "::error::a dev-server container mounts a volume"
-            exit 1
-          fi
+          case $mounts in
+            *' volume:'*) echo "::error::a dev-server container mounts a volume"; exit 1 ;;
+          esac
           pgdata_fs=$(docker exec octonomy-php-dev-server-db sh -c 'stat -f -c %T "$PGDATA"')
           echo "PGDATA is on: $pgdata_fs"
           test "$pgdata_fs" = tmpfs

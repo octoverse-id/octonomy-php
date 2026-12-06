@@ -78,9 +78,11 @@ POSTGRES_IMAGE="${OCTONOMY_HARNESS_POSTGRES_IMAGE:-$POSTGRES_PIN}"
 # volume that outlives the container, so every boot would leave one behind,
 # after `down` and just as much after a run killed before it could tear down.
 # Nothing restarts the database container, so its data never needs to outlive
-# it. Moving the pin means checking this path too: postgres:18 declares
-# /var/lib/postgresql instead, and refuses to start with this one mounted, so a
-# stale path fails the boot loudly rather than leaking. An override of
+# it. Moving the pin means updating this path and verifying it: postgres:18
+# declares /var/lib/postgresql instead, and refuses to start with this one
+# mounted. A stale path fails the boot loudly, but only after Docker has made
+# the image's own volume, which that failed boot leaves behind. CI's dev-server
+# job verifies the path by requiring PGDATA to be on a tmpfs. An override of
 # OCTONOMY_HARNESS_POSTGRES_IMAGE gets no tmpfs and keeps Docker's default: its
 # data path is not known here, and an empty tmpfs would hide any file a custom
 # image ships under it.
