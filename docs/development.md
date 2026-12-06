@@ -97,7 +97,7 @@ bare `vendor/bin/phpunit` stay hermetic. CI sets `OCTONOMY_INTEGRATION_REQUIRED=
 skip into a failure. A base URL without a token or tenant is always a failure: that is a broken
 harness, not an absent one.
 
-**Images** are pinned by digest (Octonomy `3.2.1`, Postgres `16`), and an override through
+**Images** are pinned by digest (Octonomy `3.2.2`, Postgres `16`), and an override through
 `OCTONOMY_HARNESS_IMAGE` / `OCTONOMY_HARNESS_POSTGRES_IMAGE` that is not a digest is refused unless
 `OCTONOMY_HARNESS_ALLOW_UNPINNED=1` is set. Moving the Octonomy pin means re-capturing the fixtures
 (`make fixtures`) and re-vendoring both specs ([Keeping the contract current](#keeping-the-contract-current))
@@ -199,9 +199,10 @@ exist:
   `description` are sent as `null`.
 - `metadata` read back from the database comes in Postgres `jsonb` key order, which can differ from
   the order it was written in.
-- `/health/ready` keeps answering 200 for up to a minute after the database stops. The server keeps
-  each database connection for 60 seconds and checks readiness by opening a cursor on it, which needs
-  no round trip, so only a request served on a new connection sees the database gone.
+- Through server 3.2.1, `/health/ready` kept answering 200 for up to a minute after the database
+  stopped. The server keeps each database connection for 60 seconds and checked readiness by opening
+  a cursor on it, which needs no round trip, so only a request served on a new connection saw the
+  database gone. From 3.2.2 it runs a query on every probe and answers 503 on the first one.
 
 ### Refreshing
 
@@ -222,8 +223,9 @@ than being recorded as the new truth.
 
 The health probes are captured last, because the not-ready answer needs the database gone: the
 capture runs `scripts/octonomy-harness.sh stop-db` and re-sends `/health/ready` every two seconds, for
-up to two minutes, until it answers 503. That adds about a minute to `make fixtures` (see the
-readiness note above), and leaves the harness serving nothing until it is removed.
+up to two minutes, until it answers 503. From 3.2.2 the server documents a 503 on the first probe
+after its database goes away; an older one took up to a minute
+(see the readiness note above). Either way it leaves the harness serving nothing until it is removed.
 
 Two captures of the same server produce byte-identical files. A new capture goes after every existing
 one of its version, so the ids and timestamps captured before it keep their stand-ins. Request ids are

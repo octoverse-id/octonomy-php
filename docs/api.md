@@ -333,9 +333,10 @@ is passed on rather than refused (`HealthStatus::STATUS_OK`, `STATUS_UNAVAILABLE
 `base_url`, `http_client`, `timeout`, `user_agent` and `request_factory`, refused as `Config` refuses
 them, and ignores the other keys a `Client` takes, so one options array builds either.
 
-At server 3.2.1, `/health/ready` opens a cursor on a database connection the server keeps for up to 60
-seconds, which needs no round trip, so it can still answer 200 for up to a minute after the database
-goes away.
+From server 3.2.2, `/health/ready` runs a query on every probe, so it answers 503 on the first probe
+after the database goes away and 200 again once it is back. Through 3.2.1 it only opened a cursor on a
+database connection the server keeps for up to 60 seconds, which needs no round trip, so it could still
+answer 200 for up to a minute after the database went away.
 
 ## Webhook signatures
 
