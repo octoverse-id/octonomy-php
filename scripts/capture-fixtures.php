@@ -268,11 +268,13 @@ final class FixtureCapture
      * an orchestrator sends them, with no token, tenant or api_version.
      *
      * Last, because the not-ready answer needs the database gone: the harness
-     * database is stopped, and /health/ready re-sent until it answers 503. That
-     * takes up to a minute at server 3.2.1, which keeps each database connection
-     * for 60 seconds (CONN_MAX_AGE) and checks readiness by opening a cursor on
-     * it, which needs no round trip: until the connection a request is served
-     * on expires, the probe still answers 200.
+     * database is stopped, and /health/ready re-sent until it answers 503.
+     * From server 3.2.2 the first probe after the stop does, since readiness
+     * runs a query on every probe. The two minutes allowed are for older
+     * servers, which the drift gate can capture too: through 3.2.1 the server
+     * kept each database connection for 60 seconds (CONN_MAX_AGE) and checked
+     * readiness by opening a cursor on it, which needs no round trip, so until
+     * the connection a request was served on expired, the probe answered 200.
      */
     private function captureHealth(): void
     {

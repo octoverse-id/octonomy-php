@@ -463,9 +463,9 @@ if (!$status->ok) {
 A `Client` reaches the same probes through `$client->health()`, sending neither its token nor its
 tenant. A not-ready server (`/health/ready` answering 503) returns a `HealthStatus` with `ok` false;
 it is not an exception. A server that cannot be reached throws `TransportException`, and anything else
-that answers in its place, such as a proxy's 502, throws `ApiException`. At server 3.2.1, `ready()`
-can still pass for up to a minute after the server loses its database, since the server checks a
-database connection it keeps open for 60 seconds.
+that answers in its place, such as a proxy's 502, throws `ApiException`. From server 3.2.2, `ready()`
+fails on the first probe after the server loses its database. Through 3.2.1 it could still pass for up
+to a minute, since the server checked a database connection it keeps open for 60 seconds.
 
 ## Webhooks
 

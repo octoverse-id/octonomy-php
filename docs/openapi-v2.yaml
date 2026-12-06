@@ -1,15 +1,15 @@
 # Octonomy REST contract for api_version v2 (/api/v2): a reference copy, never the SDK's source
 # of truth.
 #
-# Vendored from octoverse-id/octonomy at tag v3.2.1 (commit 00edbb9227ad67a55bdaca5bee008f273565293a),
+# Vendored from octoverse-id/octonomy at tag v3.2.2 (commit 872837b8b6e67ad36b83d01a9540c3bcc87efb60),
 # file docs/openapi-v2.yaml. Everything below this comment block is that file byte for byte, sha256
-# fa7d8ed763783da4b78fe96d52bbe182c0e1960a059754c4a77e6beed284478f.
+# 64181623e728ccffb54ac26cbd910c6e09b9c635142dd93491739407b2733ec5.
 # Do not edit it: re-vendor both specs from one server release tag (docs/development.md) and name
 # the tag in docs/versioning.md. tests/VendoredSpecTest.php checks the hash and the tag.
 #
 # KNOWN DIVERGENCES. Wherever they differ, the server, and the responses captured from it in
 # resources/fixtures, win over this spec. Each item below was checked against the server source
-# at v3.2.1 and against every 2xx response captured from it. No SDK code reads this file,
+# at v3.2.2 and against every 2xx response captured from it. No SDK code reads this file,
 # required-ness included.
 #
 # The three issue #21 recorded:
@@ -34,12 +34,13 @@
 #  6. Tag lists parent_id and vocabulary_id as required, but the server omits each one when it is
 #     null instead of sending null (Tag::fromArray reads both as absent-or-null). [both specs]
 #  7. GET /health/live and /health/ready declare no body; the server sends a bare {"status": "ok"},
-#     with no "data" envelope, and /health/ready answers an undeclared 503 {"status": "unavailable"}
-#     when its database is unreachable (octonomy/core/views.py). [both specs]
+#     with no "data" envelope. /health/ready's 503, declared since v3.2.2, declares no body either:
+#     the server sends {"status": "unavailable"} when its database is unreachable
+#     (octonomy/core/views.py). [both specs]
 openapi: 3.0.3
 info:
   title: Octonomy API
-  version: 3.2.1
+  version: 3.2.2
   description: Multi-tenant tag management and taxonomy service.
 paths:
   /api/v2/audit-logs:
@@ -1820,6 +1821,8 @@ paths:
       responses:
         '200':
           description: Service is ready.
+        '503':
+          description: The database is unreachable.
 components:
   schemas:
     Assignment:

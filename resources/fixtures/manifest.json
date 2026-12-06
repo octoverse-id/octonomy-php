@@ -1,7 +1,7 @@
 {
     "server": {
-        "version": "3.2.1",
-        "image": "ghcr.io/octoverse-id/octonomy:3.2.1@sha256:776dca5f1a5a71e7eee4b389ade7b6c53e4db46bc5f9713384463853a281f137"
+        "version": "3.2.2",
+        "image": "ghcr.io/octoverse-id/octonomy:3.2.2@sha256:9ccf69eb81d085a2932b320d5c04305a32f46ae23ca4b67a430639b806a13187"
     },
     "generator": "scripts/capture-fixtures.php",
     "fixtures": {
