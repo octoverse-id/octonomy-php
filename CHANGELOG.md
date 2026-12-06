@@ -251,7 +251,8 @@ lacks. After `1.0.0` this file records this line's own fixes.
   - `make fixtures` on `main` captures the probes, the 503 with the harness database stopped
     (`scripts/octonomy-harness.sh stop-db`); this line carries that corpus.
 - Runnable `examples/quickstart.php`, and the vendored contract references `docs/openapi.yaml` (v1) and
-  `docs/openapi-v2.yaml` (v2), both the server's own files at tag `v3.2.1`, each with a header listing
-  where it diverges from what the server sends (#21).
+  `docs/openapi-v2.yaml` (v2), both the server's own files at tag `v3.2.2`, each with a header listing
+  where it diverges from what the server sends (#21). The captured fixtures, which
+  `Testing\FixtureClient` replays, come from the same release (#88).
 
 [Unreleased]: https://github.com/octoverse-id/octonomy-php/commits/support/php7.4
