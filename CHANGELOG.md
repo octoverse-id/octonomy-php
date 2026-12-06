@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-06
+
+The first release. It is `2.0.0`, not `1.0.0`, because `1.0.0` is the PHP 7.4 line, released beside
+it from `support/php7.4` ([versioning.md](docs/versioning.md#release-lines-and-support)).
+
 ### Added
 - `Octoverse\Octonomy\Rector\FlagModelPropertyWriteRector`, an opt-in rule for Rector 2 that finds
   writes to model properties before a move from 1.x to 2.x, where they throw. Named in a project's own
@@ -249,4 +254,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where it diverges from what the server sends (#21). The captured fixtures, which
   `Testing\FixtureClient` replays, come from the same release (#88).
 
-[Unreleased]: https://github.com/octoverse-id/octonomy-php/commits/main
+[Unreleased]: https://github.com/octoverse-id/octonomy-php/compare/v2.0.0...main
+[2.0.0]: https://github.com/octoverse-id/octonomy-php/releases/tag/v2.0.0
