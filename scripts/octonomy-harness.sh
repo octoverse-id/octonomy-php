@@ -48,8 +48,8 @@ set -eu
 
 # Pinned by DIGEST, not by tag. A tag is a mutable pointer: `:latest` and
 # `:edge` both exist in this registry and move on every release, and even a
-# version tag like `:3.2.1` can be re-pushed. A digest names exactly one image,
-# so a green run stays reproducible. The `:3.2.1` in the reference is for the
+# version tag like `:3.2.2` can be re-pushed. A digest names exactly one image,
+# so a green run stays reproducible. The `:3.2.2` in the reference is for the
 # reader only -- when a reference carries both, Docker resolves the digest and
 # ignores the tag.
 #
@@ -67,7 +67,7 @@ set -eu
 # vacuously (an unordered query is undefined, not adversarial, so no fixture can
 # force that on every run -- 3.1.0 was verified to fail it). Any paged read this
 # repo's suites or fixture capture make inherits the same floor.
-HARNESS_IMAGE="${OCTONOMY_HARNESS_IMAGE:-ghcr.io/octoverse-id/octonomy:3.2.1@sha256:776dca5f1a5a71e7eee4b389ade7b6c53e4db46bc5f9713384463853a281f137}"
+HARNESS_IMAGE="${OCTONOMY_HARNESS_IMAGE:-ghcr.io/octoverse-id/octonomy:3.2.2@sha256:9ccf69eb81d085a2932b320d5c04305a32f46ae23ca4b67a430639b806a13187}"
 # Postgres is pinned the same way, for the same reason: `postgres:16` moves on
 # every 16.x patch, and a database that changes underneath a green run is still
 # a run nobody can reproduce. Both pins are enforced by require_pinned_images.

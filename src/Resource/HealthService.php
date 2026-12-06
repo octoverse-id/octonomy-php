@@ -61,13 +61,15 @@ final class HealthService
 
     /**
      * Probe readiness (GET /health/ready): whether the server can serve
-     * traffic, which at server 3.2.1 means it can reach its database. A 503
+     * traffic, which means it can reach its database. A 503
      * {"status": "unavailable"} returns a HealthStatus with $ok false instead
      * of throwing, since a readiness probe exists to report exactly that.
      *
-     * At server 3.2.1 the check opens a cursor on a database connection the
-     * server keeps for up to 60 seconds, which needs no round trip, so the
-     * server can report ready for up to a minute after losing its database.
+     * From server 3.2.2 the check runs a query on every probe, so the first
+     * probe after the server loses its database answers 503. Through 3.2.1 it
+     * only opened a cursor on a database connection the server keeps for up
+     * to 60 seconds, which needs no round trip, so the server could report
+     * ready for up to a minute after losing its database.
      *
      * @throws ApiException               when anything but the probe answers with a non-2xx status, a
      *                                    503 without the probe's {"status": ...} body included
