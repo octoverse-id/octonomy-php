@@ -11,8 +11,8 @@ The SDK ships as two lines of one package, `octoverse-id/octonomy-php`
 Composer picks the line by your PHP version: on PHP 7.4, 8.0 or 8.1 it can only resolve 1.x, and from
 8.2 it resolves 2.x unless you constrain it otherwise. The 1.x line is generated from the 2.x source
 by [Rector](https://getrector.com), so both have the same classes, methods and behavior against the
-server, and code written for 1.x runs on 2.x except where this page says otherwise. No version of
-either line has been released yet; these are the differences their first releases will have.
+server, and code written for 1.x runs on 2.x except where this page says otherwise. These differences
+hold from each line's first release, `1.0.0` and `2.0.0`.
 
 There is no deadline to move. 1.x is supported indefinitely, but after its `1.0.0` it takes security
 fixes and major bug fixes only: new features, support for later changes to the Octonomy API included,

@@ -15,9 +15,10 @@ request.
 wiring it into Laravel or Symfony, with a runnable example for each resource group. This README is the
 reference it links into.
 
-> **Status:** unreleased and early. The package is on Packagist but no version has been tagged yet, so
-> the install command below reports no matching version until the first release ships. The transport,
-> auth, error, and pagination foundation, every resource group and the health probes are implemented.
+> **Status:** `2.0.0` is this line's first release, for PHP 8.2 and later, and `1.0.0` ships beside it
+> for PHP 7.4 to 8.1. Composer picks the line by your PHP version
+> ([release lines](docs/versioning.md#release-lines-and-support)). Every resource group and the health
+> probes are implemented.
 
 ## Install
 

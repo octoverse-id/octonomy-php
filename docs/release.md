@@ -6,9 +6,7 @@ nothing to upload — tagging the repository (and the Packagist webhook) publish
 ## Versioning
 
 See [versioning.md](versioning.md). `Client::VERSION` is canonical and must match the latest
-`CHANGELOG.md` release heading (`make version-check`). Nothing has been released yet; until the first
-release, `Client::VERSION` is the `0.1.0` placeholder, and `make version-check` passes without a heading
-only while it keeps that value.
+`CHANGELOG.md` release heading (`make version-check`).
 
 ## Release lines
 
@@ -43,9 +41,9 @@ mode, which fails if `CHANGELOG.md` has no release heading. All must pass.
    the version and nothing else.
 2. **Bump the version:** set `Client::VERSION` in `src/Client.php` to the new `X.Y.Z`.
 3. **Update the CHANGELOG:** move `[Unreleased]` items under a new `## [X.Y.Z] - <date>` heading and
-   refresh the links at the bottom. On the first release, `[Unreleased]` still points at
-   `commits/main`: repoint it to `compare/vX.Y.Z...HEAD` and add `[X.Y.Z]` pointing at
-   `releases/tag/vX.Y.Z`. Both resolve once step 6 completes (tag pushed and GitHub release created).
+   refresh the links at the bottom. On a line's first release, `[Unreleased]` still points at
+   `commits/<branch>`: repoint it to `compare/vX.Y.Z...<branch>` and add `[X.Y.Z]` pointing at
+   `releases/tag/vX.Y.Z`. Name the branch, not `HEAD`, which GitHub reads as `main` on either line. Both resolve once step 6 completes (tag pushed and GitHub release created).
 4. **Run the gate:** `make release-check`.
 5. **Open the release PR** against the line's branch, get it reviewed, and merge it. Its
    `release-line guard` check must be green: it refuses a PR whose base, `composer.json`,
