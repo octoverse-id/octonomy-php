@@ -357,10 +357,10 @@ A test then reads the fake with `static::getContainer()->get(FixtureClient::clas
 ## 14. Upgrading
 
 The SDK follows Semantic Versioning, and [`versioning.md`](versioning.md) says how each kind of
-change maps to a version. No version has been released yet. The first releases are planned as two
-lines from one source: `2.x` for PHP 8.2 and later, and `1.x` for PHP 7.4 to 8.1, which Composer picks
-by your PHP version ([before the first release](versioning.md#before-the-first-release)). Until then the
-public API can change, and [`CHANGELOG.md`](../CHANGELOG.md) records every change that reaches you.
+change maps to a version. It ships as two lines from one source: `2.x` for PHP 8.2 and later, and `1.x`
+for PHP 7.4 to 8.1, which Composer picks by your PHP version
+([the first releases](versioning.md#the-first-releases)). [`CHANGELOG.md`](../CHANGELOG.md) records
+every change that reaches you.
 [Upgrading from 1.x to 2.x](upgrading-1-to-2.md) lists what differs between the lines: 1.x models are
 mutable, and PHP 7.4 has no named arguments. It also shows an opt-in Rector rule that finds the writes
 to models that 2.x refuses. 1.x has no end date, and after its `1.0.0` it takes security fixes and

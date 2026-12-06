@@ -12,21 +12,17 @@ source of truth for how a change maps to a version bump.
 | **Captured server release** | `resources/fixtures/manifest.json` | The server build the unit suite's response bodies, and `Testing\FixtureClient`'s, were captured from (currently `3.2.2`, the harness pin). It moves only in a reviewed fixture-refresh PR. |
 
 The SDK versions **independently** of the Octonomy server. `make version-check` asserts `Client::VERSION`
-matches the latest `CHANGELOG.md` release heading. Before the first release there is no such heading, so
-it checks instead that `Client::VERSION` is still the placeholder; `make release-check` runs it in a
-strict mode that fails without a heading.
+matches the latest `CHANGELOG.md` release heading; `make release-check` runs it in a strict mode that
+fails without a heading.
 
-## Before the first release
+## The first releases
 
-Nothing has been released yet: there is no git tag, GitHub release, or Packagist version, and
-`CHANGELOG.md` has only an `[Unreleased]` section. `Client::VERSION` (`0.1.0`) is a placeholder that the
-first release PR replaces; it does not name a release.
-
-The first releases are planned as two lines ([epic #4](https://github.com/octoverse-id/octonomy-php/issues/4)): `2.0.0` from `main` for PHP 8.2+, and `1.0.0`
-from `support/php7.4` for PHP 7.4+. No `0.x` version will be released. Until then the public API may
-change without a deprecation path, and every user-facing change is still recorded under `[Unreleased]`.
-The release-line guard holds each line to its version range and its `php` constraint, on the release
-PR and on the tag ([release.md](release.md#the-release-line-guard)).
+The first releases are two lines ([epic #4](https://github.com/octoverse-id/octonomy-php/issues/4)):
+`2.0.0` from `main` for PHP 8.2+, and `1.0.0` from `support/php7.4` for PHP 7.4+. They were published
+together, `2.0.0` first, so that Composer never offered `1.0.0` alone to a PHP 8.2+ project, which would
+have locked it on 1.x. No `0.x` version was released: until then `Client::VERSION` held the placeholder
+`0.1.0`, which named no release. The release-line guard holds each line to its version range and its
+`php` constraint, on the release PR and on the tag ([release.md](release.md#the-release-line-guard)).
 
 ## Release lines and support
 
