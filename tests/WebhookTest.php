@@ -365,10 +365,16 @@ final class WebhookTest extends TestCase
             }
             $text = $vector['body'] ?? null;
             $base64 = $vector['body_base64'] ?? null;
-            if (is_string($text) === is_string($base64)) {
+            // One branch per body form, each excluding the other: a separate
+            // "exactly one" check before it would leave PHPStan 2.4+ calling
+            // the second form's is_string() always true (#84).
+            if (is_string($text) && !is_string($base64)) {
+                $body = $text;
+            } elseif (is_string($base64) && !is_string($text)) {
+                $body = base64_decode($base64, true);
+            } else {
                 throw new \UnexpectedValueException("the vector {$name} must carry exactly one of body and body_base64");
             }
-            $body = is_string($text) ? $text : (is_string($base64) ? base64_decode($base64, true) : false);
             if ($body === false) {
                 throw new \UnexpectedValueException("the vector {$name} has a body_base64 that is not base64");
             }
