@@ -31,6 +31,11 @@ reference it links into.
 composer require octoverse-id/octonomy-php
 ```
 
+**Platforms:** macOS, Linux and WSL. Windows without WSL is not supported. **No telemetry:** the SDK
+makes only the requests you call it for, each built on the `base_url` you configure, and contacts
+nothing else on its own. The Guzzle client it builds follows a redirect the server answers with, as
+Guzzle does by default; a client you pass follows its own policy.
+
 The 1.x line requires PHP 7.4+. Requests go through Guzzle 7 (7.8 or later) unless you pass another
 [PSR-18 client](#http-client); 1.x does not accept Guzzle 8.
 
