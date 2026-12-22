@@ -6,7 +6,7 @@
     "require": {
         "php": ">=8.2",
         "phpstan/phpstan": "2.4.0",
-        "rector/rector": "2.9.3"
+        "rector/rector": "2.9.7"
     },
     "autoload": {
         "psr-4": {
